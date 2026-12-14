@@ -20,6 +20,7 @@ export function Header() {
     switchAccount,
     isConnected,
     isReconnecting,
+    networkGlitch,
     refreshCountdown,
     sessionProtocol,
     setSaveSettingsEnabled,
@@ -140,6 +141,13 @@ export function Header() {
             <Badge variant="outline" className="hidden sm:flex border-primary/20 text-primary text-[9px] font-black uppercase tracking-widest px-3 py-1 items-center gap-2 shrink-0">
               <RefreshCw className="w-3 h-3 animate-spin" />
               Reconnecting...
+            </Badge>
+          )}
+
+          {isConnected && networkGlitch && (
+            <Badge variant="outline" className="hidden sm:flex border-amber-500/40 bg-amber-500/10 text-amber-400 text-[9px] font-black uppercase tracking-widest px-3 py-1 items-center gap-2 shrink-0">
+              <RefreshCw className="w-3 h-3 animate-spin" />
+              Network Glitch · Paused
             </Badge>
           )}
 

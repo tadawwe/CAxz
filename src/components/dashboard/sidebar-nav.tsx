@@ -138,8 +138,8 @@ export function SidebarNav() {
            </div>
            <div className="flex items-center gap-2">
               <div className={cn("w-2 h-2 rounded-full animate-pulse", !isConnected ? "bg-red-500" : networkGlitch ? "bg-amber-400" : "bg-green-500")} />
-              <span className={cn("text-[10px] font-bold uppercase tracking-tight", !isConnected ? "text-red-400" : "text-foreground")}>
-                {!isConnected ? 'WebSocket Disconnected' : 'WebSocket Connected'}
+              <span className={cn("text-[10px] font-bold uppercase tracking-tight", !isConnected ? "text-red-400" : networkGlitch ? "text-amber-400" : "text-foreground")}>
+                {!isConnected ? 'WebSocket Disconnected' : networkGlitch ? 'Network Glitch · Paused' : 'WebSocket Connected'}
               </span>
            </div>
         </div>

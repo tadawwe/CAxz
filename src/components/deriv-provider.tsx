@@ -166,6 +166,8 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
   const lastTickEpochRef = useRef<number | null>(null);
   const lastWsBalanceAtRef = useRef<number>(0);
   const backendSyncedSignaturesRef = useRef<Set<string>>(new Set());
+  const networkGlitchRef = useRef<boolean>(false);
+  const hadNetworkGlitchPauseRef = useRef<boolean>(false);
 
   const isChecklistEntryFixed = useCallback((entry?: PayoutChecklistEntry | null): boolean => {
     if (!entry) return false;
@@ -192,6 +194,10 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
       executionSettings: settingsRef.current,
       isBotEnabled: isBotEnabledRef.current,
       isHunterEnabled: isHunterEnabledRef.current,
+      isHunterActive: isHunterActiveRef.current,
+      dexHunterCount: dexHunterCountRef.current,
+      lastHunterTrade: lastHunterTradeRef.current,
+      lastHunterMatchTargets: lastHunterMatchTargetsRef.current,
       isMonitoring: isMonitoringRef.current,
       isMonitoringDex: isMonitoringDexRef.current,
       currentMartingaleLevel: currentMartingaleLevelRef.current,
@@ -229,12 +235,22 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
     }
   }, [buildLiveTradingSnapshot]);
 
+  const setNetworkGlitchState = useCallback((val: boolean) => {
+    networkGlitchRef.current = val;
+    setNetworkGlitch(val);
+    if (val && (isMonitoringRef.current || isMonitoringDexRef.current)) {
+      hadNetworkGlitchPauseRef.current = true;
+    } else if (!val && !(isMonitoringRef.current || isMonitoringDexRef.current)) {
+      hadNetworkGlitchPauseRef.current = false;
+    }
+  }, []);
+
   const updateNetworkMetricsFromLatency = useCallback((latencyMs: number, glitchDetected: boolean = false) => {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       setNetworkStrength(0);
       setNetworkQuality('offline');
       setNetworkLatencyMs(null);
-      setNetworkGlitch(true);
+      setNetworkGlitchState(true);
       return;
     }
 
@@ -256,11 +272,21 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
       strength >= 35 ? 'fair' :
       strength > 0 ? 'poor' : 'offline';
 
+    // Slow/low latency only updates strength/quality; glitch is reserved for actual stall/disconnect
+    const hasGlitch = glitchDetected;
     setNetworkLatencyMs(latencyMs);
     setNetworkStrength(strength);
     setNetworkQuality(quality);
-    setNetworkGlitch(glitchDetected || latencyMs > 650);
-  }, []);
+    setNetworkGlitchState(hasGlitch);
+
+    if (!hasGlitch && hadNetworkGlitchPauseRef.current && (isMonitoringRef.current || isMonitoringDexRef.current)) {
+      hadNetworkGlitchPauseRef.current = false;
+      toast({
+        title: 'Network Restored',
+        description: 'Connection stabilized. Resuming trading immediately.',
+      });
+    }
+  }, [setNetworkGlitchState]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -1625,8 +1651,8 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
     try {
       const sessionToken = getSessionToken();
       const otpController = new AbortController();
-      // Generous 15s timeout so slow/weak networks can still obtain a WebSocket OTP
-      const otpTimeout = setTimeout(() => otpController.abort(), 15000);
+      // Generous 25s timeout so even very low/slow networks can obtain a WebSocket OTP persistently
+      const otpTimeout = setTimeout(() => otpController.abort(), 25000);
       let otpRes: Response;
       try {
         otpRes = await fetch('/api/deriv/ws-otp', {
@@ -1666,33 +1692,52 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
       const socket = new WebSocket(otpData.ws_url);
       ws.current = socket;
 
-      // Generous 15s handshake window so weak/slow networks can still open WebSocket
+      // Generous 25s handshake window so low/weak networks can complete connection without dropping
       connectTimeoutRef.current = setTimeout(() => {
         if (socket.readyState === WebSocket.CONNECTING) {
-          console.warn('WebSocket handshake timed out after 15s on weak link.');
+          console.warn('WebSocket handshake timed out after 25s on weak link.');
           socket.close();
         }
-      }, 15000);
+      }, 25000);
 
       socket.onopen = () => {
         if (connectTimeoutRef.current) {
           clearTimeout(connectTimeoutRef.current);
           connectTimeoutRef.current = null;
         }
+        const wasPausedByGlitch = hadNetworkGlitchPauseRef.current;
         isConnectingWsRef.current = false;
         failedReconnectAttemptsRef.current = 0;
         disconnectedAtRef.current = null;
         hasCeasedCompletelyRef.current = false;
 
+        // Clear epoch locks and any unconfirmed auto-trading lock so trading resumes immediately
+        lastDexEpochRef.current = null;
+        lastDigitMatchEpochRef.current = null;
+        lastAiTradeEpochRef.current = null;
+        lastMagicBoxEpochRef.current = null;
+        if (pendingTradesRef.current.length === 0) {
+          isAutoTradingRef.current = false;
+          setIsAutoTrading(false);
+        }
+
         setIsConnected(true);
         setIsReconnecting(false);
-        setNetworkGlitch(false);
+        setNetworkGlitchState(false);
         setRefreshCountdown(null);
         missedPongsRef.current = 0;
         pingSentAtRef.current = null;
         lastMessageAtRef.current = Date.now();
         setNetworkStrength((prev) => (prev > 0 ? prev : 85));
         setNetworkQuality((prev) => (prev === 'offline' ? 'excellent' : prev));
+
+        if (wasPausedByGlitch && (isMonitoringRef.current || isMonitoringDexRef.current)) {
+          hadNetworkGlitchPauseRef.current = false;
+          toast({
+            title: 'Network Restored',
+            description: 'Connection restored. Resuming trading immediately.',
+          });
+        }
 
         const sendPing = () => {
           if (socket.readyState !== WebSocket.OPEN) return;
@@ -1701,24 +1746,27 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
 
           if (pingSentAtRef.current !== null) {
             const waitingMs = performance.now() - pingSentAtRef.current;
-            if (waitingMs > 3000) {
+            if (waitingMs > 4000) {
               missedPongsRef.current += 1;
-              // Reflect weak/slow network in UI WITHOUT tearing down the WebSocket!
               const degraded = Math.max(12, Math.round(45 - Math.min(33, waitingMs / 500)));
               setNetworkStrength(degraded);
               setNetworkQuality(degraded >= 35 ? 'fair' : 'poor');
-              setNetworkGlitch(true);
+
+              // Only enter glitch pause when truly stalled (3+ missed pongs AND 15s+ complete silence)
+              if (missedPongsRef.current >= 3 && silenceMs > 15000) {
+                setNetworkGlitchState(true);
+              }
             }
 
-            // Only close zombie socket when browser is offline OR 45 full seconds pass with ZERO messages of any kind
-            if ((typeof navigator !== 'undefined' && navigator.onLine === false) || silenceMs > 45000) {
-              console.warn('WebSocket completely silent for 45s or offline; closing stale socket for recovery.');
+            // Keep socket persistently open on low/slow networks; only close when offline or genuinely dead (90s+ silence & 6+ missed pongs)
+            if ((typeof navigator !== 'undefined' && navigator.onLine === false) || (silenceMs > 90000 && missedPongsRef.current >= 6)) {
+              console.warn('WebSocket completely silent for >90s or offline; closing dead socket for recovery.');
               socket.close();
               return;
             }
 
-            // Do not overwrite in-flight ping timestamp until >= 15s elapsed so slow pongs measure accurate RTT
-            if (waitingMs < 15000) return;
+            // Keep waiting up to 10s for slow pongs before sending another probe
+            if (waitingMs < 10000) return;
           }
 
           pingSentAtRef.current = performance.now();
@@ -1730,7 +1778,7 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
         };
 
         sendPing();
-        pingIntervalRef.current = setInterval(sendPing, 5000);
+        pingIntervalRef.current = setInterval(sendPing, 4000);
 
         const sym = selectedSymbolRef.current;
         socket.send(JSON.stringify({ balance: 1, subscribe: 1 }));
@@ -1770,7 +1818,7 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
           if (errCode === 'RequestTimeout' || errCode === 'RateLimit' || errCode === 'AlreadySubscribed') {
             console.warn('Deriv WebSocket transient notice:', data.error);
             if (errCode === 'RequestTimeout') {
-              updateNetworkMetricsFromLatency(1200, true);
+              updateNetworkMetricsFromLatency(1200, false);
               // Retry ticks_history once with lighter batch if initial 1000-tick request timed out
               const timedOutSym = data.echo_req?.ticks_history;
               const prevCount = Number(data.echo_req?.count || 1000);
@@ -1873,14 +1921,26 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
           pingSentAtRef.current = null;
           missedPongsRef.current = 0;
           if (rtt !== null) {
-            updateNetworkMetricsFromLatency(rtt, rtt > 800);
+            updateNetworkMetricsFromLatency(rtt, false);
           } else {
-            setNetworkGlitch(false);
+            setNetworkGlitchState(false);
           }
         }
         
         if (data.msg_type === 'tick') {
-          if (missedPongsRef.current === 0) {
+          if (networkGlitchRef.current && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+            missedPongsRef.current = 0;
+            setNetworkStrength((prev) => (prev < 60 ? 85 : prev));
+            setNetworkQuality((prev) => (prev === 'offline' || prev === 'poor' || prev === 'fair' ? 'excellent' : prev));
+            setNetworkGlitchState(false);
+            if (hadNetworkGlitchPauseRef.current && (isMonitoringRef.current || isMonitoringDexRef.current)) {
+              hadNetworkGlitchPauseRef.current = false;
+              toast({
+                title: 'Network Restored',
+                description: 'Live ticks resumed. Continuing trading immediately.',
+              });
+            }
+          } else if (missedPongsRef.current === 0) {
             setNetworkStrength((prev) => (prev === 0 ? 85 : prev));
             setNetworkQuality((prev) => (prev === 'offline' ? 'excellent' : prev));
           }
@@ -1949,14 +2009,21 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
         pingSentAtRef.current = null;
         if (isIntentionalCloseRef.current || isUnloadingRef.current) return;
 
+        activeTradeControllersRef.current.forEach((ctrl) => ctrl.abort());
+        activeTradeControllersRef.current.clear();
+        if (pendingTradesRef.current.length === 0) {
+          isAutoTradingRef.current = false;
+          setIsAutoTrading(false);
+        }
+
         failedReconnectAttemptsRef.current += 1;
         if (disconnectedAtRef.current === null) {
           disconnectedAtRef.current = Date.now();
         }
         if (
           (typeof navigator !== 'undefined' && navigator.onLine === false) ||
-          failedReconnectAttemptsRef.current >= 3 ||
-          Date.now() - disconnectedAtRef.current >= 30000
+          failedReconnectAttemptsRef.current >= 5 ||
+          Date.now() - disconnectedAtRef.current >= 45000
         ) {
           hasCeasedCompletelyRef.current = true;
         }
@@ -1966,7 +2033,7 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
         setNetworkStrength(0);
         setNetworkLatencyMs(null);
         setNetworkQuality('offline');
-        setNetworkGlitch(true);
+        setNetworkGlitchState(true);
         setIsReconnecting(true);
         setIsAuthorizing(false);
       };
@@ -1987,10 +2054,17 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
       }
       if (
         (typeof navigator !== 'undefined' && navigator.onLine === false) ||
-        failedReconnectAttemptsRef.current >= 3 ||
-        Date.now() - disconnectedAtRef.current >= 30000
+        failedReconnectAttemptsRef.current >= 5 ||
+        Date.now() - disconnectedAtRef.current >= 45000
       ) {
         hasCeasedCompletelyRef.current = true;
+      }
+
+      activeTradeControllersRef.current.forEach((ctrl) => ctrl.abort());
+      activeTradeControllersRef.current.clear();
+      if (pendingTradesRef.current.length === 0) {
+        isAutoTradingRef.current = false;
+        setIsAutoTrading(false);
       }
 
       console.error('Deriv WebSocket connect error:', err);
@@ -1999,14 +2073,14 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
       setNetworkStrength(0);
       setNetworkLatencyMs(null);
       setNetworkQuality('offline');
-      setNetworkGlitch(true);
+      setNetworkGlitchState(true);
       setIsReconnecting(true);
       setIsAuthorizing(false);
       if (!options?.silent) {
         toast({ variant: "destructive", title: "WebSocket Disconnected", description: err.message || "Retrying persistent WebSocket connection..." });
       }
     }
-  }, [getSessionToken, updateNetworkMetricsFromLatency, writeRecoverySnapshot, upsertPayoutChecklistEntry, isChecklistEntryFixed]);
+  }, [getSessionToken, updateNetworkMetricsFromLatency, writeRecoverySnapshot, upsertPayoutChecklistEntry, isChecklistEntryFixed, setNetworkGlitchState]);
 
   useEffect(() => {
     if (!ws.current || ws.current.readyState !== WebSocket.OPEN) return;
@@ -2098,7 +2172,7 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
     const executeTradeFetch = async () => {
       const sessionToken = getSessionToken();
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 15000);
+      const timeoutId = setTimeout(() => controller.abort(), 20000);
       activeTradeControllersRef.current.add(controller);
 
       try {
@@ -2282,20 +2356,38 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
         return null;
       }
       console.error('Deriv placeTrade error:', err);
-      const description = err?.message === 'Failed to fetch'
-        ? 'Network request failed while placing trade. Check your connection or refresh.'
-        : (err?.message || 'Trade execution failed');
+      const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      const isSocketBroken = !ws.current || ws.current.readyState !== WebSocket.OPEN;
+      if (isOffline || (err?.message === 'Failed to fetch' && isSocketBroken)) {
+        setNetworkGlitchState(true);
+        setIsConnected(false);
+        setIsReconnecting(true);
+        lastDexEpochRef.current = null;
+        lastDigitMatchEpochRef.current = null;
+        lastAiTradeEpochRef.current = null;
+        lastMagicBoxEpochRef.current = null;
+        return null;
+      }
+      if (err?.message === 'Failed to fetch') {
+        // Keep the open WebSocket alive on low/slow networks and retry cleanly on the next tick
+        lastDexEpochRef.current = null;
+        lastDigitMatchEpochRef.current = null;
+        lastAiTradeEpochRef.current = null;
+        lastMagicBoxEpochRef.current = null;
+        return null;
+      }
+      const description = err?.message || 'Trade execution failed';
       toast({ variant: "destructive", title: "Execution Fault", description });
       return null;
     }
-  }, [executionSettings.stake, executionSettings.martingale, executionSettings.isAutoMartingaleEnabled, currentMartingaleLevel, authState.accounts, authState.activeAccountIndex, authState.currency, selectedSymbol, currentTicks, isHuntingInReal, isVirtualShifted, getSessionToken, getContractYield, isChecklistEntryFixed, upsertPayoutChecklistEntry]);
+  }, [executionSettings.stake, executionSettings.martingale, executionSettings.isAutoMartingaleEnabled, currentMartingaleLevel, authState.accounts, authState.activeAccountIndex, authState.currency, selectedSymbol, currentTicks, isHuntingInReal, isVirtualShifted, getSessionToken, getContractYield, isChecklistEntryFixed, upsertPayoutChecklistEntry, setNetworkGlitchState]);
 
   useEffect(() => {
     if (!isMonitoringDex) {
       lastDexEpochRef.current = null;
       return;
     }
-    if (!isConnected || !historicalAnalysis || historicalAnalysis.discoveredPatterns.length === 0 || isAutoTrading || isAutoTradingRef.current || pendingTradesRef.current.length > 0) return;
+    if (!isConnected || networkGlitch || networkGlitchRef.current || !historicalAnalysis || historicalAnalysis.discoveredPatterns.length === 0 || isAutoTrading || isAutoTradingRef.current || pendingTradesRef.current.length > 0) return;
 
     const latestTick = currentTicks[0];
     if (!latestTick) return;
@@ -2380,7 +2472,7 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
         setIsAutoTrading(false);
       });
     }
-  }, [currentTicks, isConnected, isMonitoringDex, isHunterEnabled, isHunterActive, historicalAnalysis, isAutoTrading, strategyParams.dexAnalysisMode, strategyParams.dexBarrier, selectedSymbol, placeTrade]);
+  }, [currentTicks, isConnected, networkGlitch, isMonitoringDex, isHunterEnabled, isHunterActive, historicalAnalysis, isAutoTrading, strategyParams.dexAnalysisMode, strategyParams.dexBarrier, selectedSymbol, placeTrade]);
 
   const login = async (pat: string, mode: 'pat' | 'api', remember: boolean = false) => {
     setIsAuthorizing(true);
@@ -2748,6 +2840,20 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
               setIsMonitoringDex(activeSnapshot.isMonitoringDex);
               isMonitoringDexRef.current = activeSnapshot.isMonitoringDex;
             }
+            if (typeof activeSnapshot.isHunterActive === 'boolean') {
+              setIsHunterActive(activeSnapshot.isHunterActive);
+              isHunterActiveRef.current = activeSnapshot.isHunterActive;
+            }
+            if (typeof activeSnapshot.dexHunterCount === 'number') {
+              setDexHunterCount(activeSnapshot.dexHunterCount);
+              dexHunterCountRef.current = activeSnapshot.dexHunterCount;
+            }
+            if (activeSnapshot.lastHunterTrade) {
+              lastHunterTradeRef.current = activeSnapshot.lastHunterTrade;
+            }
+            if (Array.isArray(activeSnapshot.lastHunterMatchTargets)) {
+              lastHunterMatchTargetsRef.current = activeSnapshot.lastHunterMatchTargets;
+            }
           }
         }
 
@@ -2837,6 +2943,8 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
               hasToken = Boolean(sessionData.authenticated) || hasToken;
             } catch (sessionCheckErr) {
               console.error('Session check error during init:', sessionCheckErr);
+              // Keep existing session on transient startup network errors so reconnect can resume once online
+              hasToken = Boolean(parsedAuth.isLoggedIn);
             }
 
             if (hasToken) {
@@ -2911,18 +3019,26 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // Browser online/offline event watchers + Two-Tier Persistent WebSocket / Auto-Refresh Recovery
+  // Browser online/offline event watchers + Two-Tier Persistent WebSocket / Complete-Disconnect Auto-Refresh
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
     const handleOffline = () => {
+      activeTradeControllersRef.current.forEach((ctrl) => ctrl.abort());
+      activeTradeControllersRef.current.clear();
+      if (pendingTradesRef.current.length === 0) {
+        isAutoTradingRef.current = false;
+        setIsAutoTrading(false);
+      }
+
       if (!authStateRef.current.isLoggedIn) {
         setNetworkStrength(0);
         setNetworkLatencyMs(null);
         setNetworkQuality('offline');
-        setNetworkGlitch(true);
+        setNetworkGlitchState(true);
         return;
       }
+
       hasCeasedCompletelyRef.current = true;
       if (disconnectedAtRef.current === null) {
         disconnectedAtRef.current = Date.now();
@@ -2932,7 +3048,7 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
       setNetworkStrength(0);
       setNetworkLatencyMs(null);
       setNetworkQuality('offline');
-      setNetworkGlitch(true);
+      setNetworkGlitchState(true);
       setIsReconnecting(true);
       if (ws.current) {
         isIntentionalCloseRef.current = true;
@@ -2944,9 +3060,22 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
       }
     };
 
+    const handleOnlineCheck = () => {
+      if (ws.current && ws.current.readyState === WebSocket.OPEN && networkGlitchRef.current) {
+        pingSentAtRef.current = performance.now();
+        try {
+          ws.current.send(JSON.stringify({ ping: 1 }));
+        } catch {}
+      }
+    };
+
     window.addEventListener('offline', handleOffline);
-    return () => window.removeEventListener('offline', handleOffline);
-  }, [writeRecoverySnapshot]);
+    window.addEventListener('online', handleOnlineCheck);
+    return () => {
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnlineCheck);
+    };
+  }, [writeRecoverySnapshot, setNetworkGlitchState]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -2983,23 +3112,23 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
       const accountId = activeAccountIdRef.current || activeAcc?.account_id;
       if (!accountId) return;
 
-      // Tier 1: While network has NOT completely ceased (< 3 failed reconnects & < 30s),
-      // persistently reconnect the WebSocket in-place WITHOUT refreshing the page.
+      // Tier 1: While network is merely low/weak (< 5 failed reconnects & < 45s),
+      // persistently reconnect the WebSocket in-place WITHOUT refreshing/restarting the system.
       const elapsedDisconnect = disconnectedAtRef.current ? Date.now() - disconnectedAtRef.current : 0;
-      if (!hasCeasedCompletelyRef.current && failedReconnectAttemptsRef.current < 3 && elapsedDisconnect < 30000) {
+      if (!hasCeasedCompletelyRef.current && failedReconnectAttemptsRef.current < 5 && elapsedDisconnect < 45000) {
         setRefreshCountdown(null);
         await connect(accountId, { silent: true });
         return;
       }
 
-      // Tier 2: Network/WebSocket completely ceased -> probe connectivity in background;
-      // only auto-refresh the whole system once network & Deriv WebSocket are restored.
+      // Tier 2: Connection has completely failed / disconnected beyond recovery ->
+      // probe backend connectivity until network & Deriv WebSocket are restored, then auto-refresh to resume trading.
       hasCeasedCompletelyRef.current = true;
       isProbingRecoveryRef.current = true;
       try {
         const sessionToken = getSessionToken();
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 8000);
+        const timeoutId = setTimeout(() => controller.abort(), 10000);
         let otpRes: Response;
         try {
           otpRes = await fetch('/api/deriv/ws-otp', {
@@ -3033,7 +3162,7 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
         const otpData = await otpRes.json();
         if (!otpData?.ws_url || cancelled) return;
 
-        // Confirm live Deriv WebSocket handshake succeeds (10s allowance for very slow recovery)
+        // Confirm live Deriv WebSocket handshake succeeds before triggering backend/session refresh
         const wsHealthy = await new Promise<boolean>((resolve) => {
           let settled = false;
           const finish = (ok: boolean) => {
@@ -3067,7 +3196,7 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
         isUnloadingRef.current = true;
         window.location.reload();
       } catch {
-        // Still offline/unreachable; keep retrying quietly in background
+        // Still offline/unreachable; keep probing quietly in background
       } finally {
         isProbingRecoveryRef.current = false;
       }
@@ -3090,23 +3219,37 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener('online', handleOnline);
     document.addEventListener('visibilitychange', handleVisibility);
 
-    // Wait 3.5s before first persistent reconnect / probe so brief handshakes aren't churned
+    // Try Tier 1 persistent reconnect after short delay, or run Tier 2 countdown when completely disconnected
+    let tier1Timer: NodeJS.Timeout | null = null;
+    if (!hasCeasedCompletelyRef.current) {
+      tier1Timer = setTimeout(() => {
+        attemptRecovery();
+      }, 1500);
+    }
+
     const timer = setInterval(() => {
       if (cancelled || isRecoveringReloadRef.current) return;
       if (isConnectingWsRef.current || isProbingRecoveryRef.current) return;
 
+      if (!hasCeasedCompletelyRef.current) {
+        setRefreshCountdown(null);
+        attemptRecovery();
+        return;
+      }
+
       countdown -= 1;
       if (countdown <= 0) {
-        if (hasCeasedCompletelyRef.current) setRefreshCountdown(0);
+        setRefreshCountdown(0);
         attemptRecovery();
         countdown = 5;
       } else {
-        setRefreshCountdown(hasCeasedCompletelyRef.current ? countdown : null);
+        setRefreshCountdown(countdown);
       }
     }, 1000);
 
     return () => {
       cancelled = true;
+      if (tier1Timer) clearTimeout(tier1Timer);
       clearInterval(timer);
       window.removeEventListener('online', handleOnline);
       document.removeEventListener('visibilitychange', handleVisibility);
@@ -3319,7 +3462,7 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
   }, [isMonitoring]);
 
   useEffect(() => {
-    if (!isConnected || !isMonitoring || activeRobotId !== 'digit_match' || isAutoTrading || isAutoTradingRef.current || pendingTradesRef.current.length > 0) return;
+    if (!isConnected || networkGlitch || networkGlitchRef.current || !isMonitoring || activeRobotId !== 'digit_match' || isAutoTrading || isAutoTradingRef.current || pendingTradesRef.current.length > 0) return;
     if (currentTicks.length === 0) return;
 
     const latestTick = currentTicks[0];
@@ -3414,6 +3557,7 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
       });
   }, [
     isConnected,
+    networkGlitch,
     isMonitoring,
     activeRobotId,
     isAutoTrading,
@@ -3432,7 +3576,7 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
   ]);
 
   useEffect(() => {
-    if (!isConnected || !isMonitoring || activeRobotId !== 'ai_trade' || isAutoTrading || isAutoTradingRef.current || pendingTradesRef.current.length > 0) return;
+    if (!isConnected || networkGlitch || networkGlitchRef.current || !isMonitoring || activeRobotId !== 'ai_trade' || isAutoTrading || isAutoTradingRef.current || pendingTradesRef.current.length > 0) return;
     if (currentTicks.length === 0) return;
 
     const latestTick = currentTicks[0];
@@ -3499,6 +3643,7 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
       });
   }, [
     isConnected,
+    networkGlitch,
     isMonitoring,
     activeRobotId,
     isAutoTrading,
@@ -3514,7 +3659,7 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
   ]);
 
   useEffect(() => {
-    if (!isConnected || !isMonitoring || activeRobotId !== 'magic_box' || !magicSignal || isAutoTrading || isAutoTradingRef.current || pendingTradesRef.current.length > 0) return;
+    if (!isConnected || networkGlitch || networkGlitchRef.current || !isMonitoring || activeRobotId !== 'magic_box' || !magicSignal || isAutoTrading || isAutoTradingRef.current || pendingTradesRef.current.length > 0) return;
     if (currentTicks.length === 0) return;
     const latestTick = currentTicks[0];
     const tickKey = latestTick.id || latestTick.epoch;
@@ -3545,7 +3690,7 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
       isAutoTradingRef.current = false;
       setIsAutoTrading(false);
     });
-  }, [magicSignal, isConnected, isMonitoring, activeRobotId, isAutoTrading, currentTicks, strategyParams.overBarrier, strategyParams.underBarrier, placeTrade]);
+  }, [magicSignal, isConnected, networkGlitch, isMonitoring, activeRobotId, isAutoTrading, currentTicks, strategyParams.overBarrier, strategyParams.underBarrier, placeTrade]);
 
   const syncDerivSettlements = useCallback(() => {
     proposalSentAtRef.current = {};
@@ -3650,7 +3795,9 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
         setActiveRobotId(id);
       }, 
       matchedDigits, protocolStatus: {
-        message: executionSettings.isLossHookEnabled
+        message: (isMonitoring || isMonitoringDex) && (!isConnected || networkGlitch)
+          ? 'NETWORK GLITCH · TRADING PAUSED (AUTO-RESUME)'
+          : executionSettings.isLossHookEnabled
           ? (isHuntingInReal
               ? (executionSettings.isRatioRecoveryEnabled
                   ? `REAL NODE ACTIVE · RATIO ${ratioRecoveryState.mode === 0 ? 'DEFAULT' : `MODE ${ratioRecoveryState.mode}`}`
