@@ -61,10 +61,6 @@ export function TradeControls() {
             <Label className="text-[9px] font-bold uppercase text-muted-foreground">Matica</Label>
             <Input type="number" step="0.1" className="h-9 text-xs md:text-sm font-code font-bold bg-background border-white/10" value={executionSettings.martingale} onChange={(e) => setExecutionSettings({ martingale: e.target.value })} disabled={isAutoTrading} />
           </div>
-          <div className="space-y-1.5">
-            <Label className="text-[9px] font-bold uppercase text-primary">Hook</Label>
-            <Input type="number" min="0" className="h-9 text-xs md:text-sm font-code font-bold border-primary/20 bg-background" value={executionSettings.virtualHook} onChange={(e) => setExecutionSettings({ virtualHook: e.target.value })} disabled={isAutoTrading} />
-          </div>
           
           {strategyType === 'over_under' && (
             <>

@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
-import { Gavel, TrendingUp, TrendingDown, Wallet, Loader2, ShieldAlert, Divide, CircleDot, Binary, Ghost, Zap, Crosshair, Trophy } from 'lucide-react';
+import { Gavel, TrendingUp, TrendingDown, Wallet, Loader2, ShieldAlert, Binary, Zap, Crosshair, BarChart3 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { RatioRecoveryControl } from '@/components/dashboard/ratio-recovery-control';
 
@@ -92,32 +92,13 @@ export function TradeControls() {
                 </div>
                 <Switch 
                   checked={executionSettings.isAutoMartingaleEnabled || false} 
-                  onCheckedChange={(val) => setExecutionSettings({ isAutoMartingaleEnabled: val, isDivideMartingaleEnabled: val ? false : executionSettings.isDivideMartingaleEnabled })} 
+                  onCheckedChange={(val) => setExecutionSettings({ isAutoMartingaleEnabled: val })} 
                   disabled={isMonitoring}
                 />
               </div>
           </div>
 
           <div className="space-y-4">
-             <Label className="text-[10px] font-black uppercase text-accent flex items-center gap-1.5 tracking-wider">
-               <ShieldAlert className="w-3.5 h-3.5" /> Step Martingale Protocol
-             </Label>
-             <div className="flex items-center justify-between p-3 bg-white/5 rounded-lg border border-white/10">
-                <div className="flex flex-col">
-                  <span className="text-[10px] font-bold uppercase">Enable Step Mode</span>
-                  <span className="text-[7px] text-muted-foreground uppercase italic leading-none mt-1">Full recovery before reset</span>
-                </div>
-                <Switch 
-                  checked={executionSettings.isStepMartingaleEnabled || false} 
-                  onCheckedChange={(val) => setExecutionSettings({ isStepMartingaleEnabled: val })} 
-                  disabled={isMonitoring}
-                />
-              </div>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 border-t border-white/5 pt-4">
-           <div className="space-y-4">
              <Label className="text-[10px] font-black uppercase text-accent flex items-center gap-1.5 tracking-wider">
                <Crosshair className="w-3.5 h-3.5" /> Hunter Count Protocol
              </Label>
@@ -131,131 +112,53 @@ export function TradeControls() {
                   onCheckedChange={(val) => setExecutionSettings({ isHunterCountEnabled: val })} 
                   disabled={isMonitoring}
                 />
-              </div>
-              <div className="space-y-1.5">
-                 <Label className="text-[9px] font-bold uppercase text-muted-foreground">Strike Limit</Label>
-                 <Input 
-                   type="number" 
-                   min="1"
-                   className="h-10 font-code font-bold bg-background border-white/10" 
-                   value={executionSettings.hunterCount || ''} 
-                   onChange={(e) => setExecutionSettings({ hunterCount: e.target.value })} 
-                   disabled={isMonitoring}
-                 />
-              </div>
-          </div>
-
-          <div className="space-y-4">
-             <Label className="text-[10px] font-black uppercase text-accent flex items-center gap-1.5 tracking-wider">
-               <Ghost className="w-3.5 h-3.5" /> Virtual Loss Hook Protocol
-             </Label>
-             <div className="flex items-center justify-between p-3 bg-white/5 rounded-lg border border-white/10">
-                <div className="flex flex-col">
-                  <span className="text-[10px] font-bold uppercase">Enable Hook</span>
-                  <span className="text-[7px] text-muted-foreground uppercase italic leading-none mt-1">Wait for failures</span>
-                </div>
-                <Switch 
-                  checked={executionSettings.isLossHookEnabled || false} 
-                  onCheckedChange={(val) => setExecutionSettings({ isLossHookEnabled: val })} 
+             </div>
+             <div className="space-y-1.5">
+                <Label className="text-[9px] font-bold uppercase text-muted-foreground">Strike Limit</Label>
+                <Input 
+                  type="number" 
+                  min="1"
+                  className="h-10 font-code font-bold bg-background border-white/10" 
+                  value={executionSettings.hunterCount || ''} 
+                  onChange={(e) => setExecutionSettings({ hunterCount: e.target.value })} 
                   disabled={isMonitoring}
                 />
-              </div>
-              <div className="space-y-1.5">
-                 <Label className="text-[9px] font-bold uppercase text-muted-foreground">Required Losses</Label>
-                 <Input 
-                   type="number" 
-                   min="1"
-                   className="h-10 font-code font-bold bg-background border-white/10" 
-                   value={executionSettings.lossHook || ''} 
-                   onChange={(e) => setExecutionSettings({ lossHook: e.target.value })} 
-                   disabled={isMonitoring}
-                 />
-              </div>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 border-t border-white/5 pt-4">
-          <div className="space-y-4">
-             <Label className="text-[10px] font-black uppercase text-accent flex items-center gap-1.5 tracking-wider">
-               <Trophy className="w-3.5 h-3.5" /> Virtual Win Hook Protocol
-             </Label>
-             <div className="flex items-center justify-between p-3 bg-white/5 rounded-lg border border-white/10">
-                <div className="flex flex-col">
-                  <span className="text-[10px] font-bold uppercase">Enable Win Hook</span>
-                  <span className="text-[7px] text-muted-foreground uppercase italic leading-none mt-1">Wait for successes</span>
-                </div>
-                <Switch 
-                  checked={executionSettings.isVirtualHookEnabled || false} 
-                  onCheckedChange={(val) => setExecutionSettings({ isVirtualHookEnabled: val })} 
-                  disabled={isMonitoring}
-                />
-              </div>
-              <div className="space-y-1.5">
-                 <Label className="text-[9px] font-bold uppercase text-muted-foreground">Required Wins</Label>
-                 <Input 
-                   type="number" 
-                   min="1"
-                   className="h-10 font-code font-bold bg-background border-white/10" 
-                   value={executionSettings.virtualHook || ''} 
-                   onChange={(e) => setExecutionSettings({ virtualHook: e.target.value })} 
-                   disabled={isMonitoring}
-                 />
-              </div>
-          </div>
-
-          <div className="space-y-4">
-             <Label className="text-[10px] font-black uppercase text-primary flex items-center gap-1.5 tracking-wider">
-               <Divide className="w-3.5 h-3.5" /> Divide Martingale
-             </Label>
-             <div className="space-y-3">
-                <div className="flex items-center justify-between p-2 bg-white/5 rounded-lg border border-white/10">
-                  <span className="text-[9px] font-bold uppercase">Enable</span>
-                  <Switch 
-                    checked={executionSettings.isDivideMartingaleEnabled || false} 
-                    onCheckedChange={(val) => setExecutionSettings({ isDivideMartingaleEnabled: val, isAddUpEnabled: val ? false : executionSettings.isAddUpEnabled, isAutoMartingaleEnabled: val ? false : executionSettings.isAutoMartingaleEnabled })} 
-                    disabled={isMonitoring}
-                  />
-                </div>
-                <div className="space-y-1">
-                   <Label className="text-[8px] font-bold uppercase text-muted-foreground">Steps</Label>
-                   <Input 
-                     type="number" 
-                     min="2"
-                     className="h-8 font-code text-xs bg-background border-white/10" 
-                     value={executionSettings.divideMartingaleSteps || ''} 
-                     onChange={(e) => setExecutionSettings({ divideMartingaleSteps: e.target.value })} 
-                     disabled={isMonitoring}
-                   />
-                </div>
              </div>
           </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 border-t border-white/5 pt-4">
           <div className="space-y-4">
-             <Label className="text-[10px] font-black uppercase text-primary flex items-center gap-1.5 tracking-wider">
-               <CircleDot className="w-3.5 h-3.5" /> Add Up Protocol
+             <Label className="text-[10px] font-black uppercase text-primary tracking-wider flex items-center gap-1.5">
+               <BarChart3 className="w-3.5 h-3.5" /> Analysis Window
              </Label>
-             <div className="space-y-3">
-                <div className="flex items-center justify-between p-2 bg-white/5 rounded-lg border border-white/10">
-                  <span className="text-[9px] font-bold uppercase">Enable</span>
-                  <Switch 
-                    checked={executionSettings.isAddUpEnabled || false} 
-                    onCheckedChange={(val) => setExecutionSettings({ isAddUpEnabled: val, isDivideMartingaleEnabled: val ? false : executionSettings.isDivideMartingaleEnabled })} 
-                    disabled={isMonitoring}
-                  />
-                </div>
-                <div className="space-y-1">
-                   <Label className="text-[8px] font-bold uppercase text-muted-foreground">Steps</Label>
-                   <Input 
-                     type="number" 
-                     min="1"
-                     className="h-8 font-code text-xs bg-background border-white/10" 
-                     value={executionSettings.addUpSteps || ''} 
-                     onChange={(e) => setExecutionSettings({ addUpSteps: e.target.value })} 
-                     disabled={isMonitoring}
-                   />
-                </div>
+             <div className="space-y-1.5">
+                <Label className="text-[9px] font-bold uppercase text-muted-foreground">Tick Sample Window</Label>
+                <Input 
+                  type="number" 
+                  className="h-10 text-xs font-bold bg-background border-white/10" 
+                  value={executionSettings.tickSample} 
+                  onChange={(e) => setExecutionSettings({ tickSample: e.target.value })} 
+                  disabled={isMonitoring}
+                  placeholder="e.g. 20"
+                />
+             </div>
+          </div>
+
+          <div className="space-y-4">
+             <Label className="text-[10px] font-black uppercase text-primary tracking-wider flex items-center gap-1.5">
+               <Crosshair className="w-3.5 h-3.5" /> Analysis Threshold
+             </Label>
+             <div className="space-y-1.5">
+                <Label className="text-[9px] font-bold uppercase text-muted-foreground">Missing Digits Target</Label>
+                <Input 
+                  type="number" 
+                  className="h-10 text-xs font-bold bg-background border-primary/20" 
+                  value={strategyParams.aiMissingDigitsCount} 
+                  onChange={(e) => setStrategyParams({ aiMissingDigitsCount: e.target.value })} 
+                  disabled={isMonitoring}
+                  placeholder="e.g. 3"
+                />
              </div>
           </div>
         </div>

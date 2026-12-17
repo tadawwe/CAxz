@@ -9,7 +9,7 @@ import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { ShieldAlert, Target as HunterIcon, Layers, Zap, Play, Square, Loader2, CircleDot, Binary } from 'lucide-react'
+import { ShieldAlert, Target as HunterIcon, Layers, Zap, Play, Square, Loader2, Binary } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { RatioRecoveryControl } from '@/components/dashboard/ratio-recovery-control'
 
@@ -93,48 +93,6 @@ export function DigitDifferControls() {
               onChange={(e) => setStrategyParams({ differEntryTriggers: e.target.value })} 
             />
           </div>
-        </div>
-
-        <div className="space-y-4 border-t border-white/5 pt-3">
-           <Label className="text-[9px] font-bold uppercase text-primary flex items-center gap-1.5">
-             <CircleDot className="w-3 h-3" /> Add Up Protocols
-           </Label>
-           
-           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div className="flex items-center justify-between p-3 bg-white/5 rounded-lg border border-white/10">
-                <div className="flex flex-col">
-                  <span className="text-[9px] font-bold uppercase">Add Up (Losing Side)</span>
-                  <span className="text-[7px] text-muted-foreground uppercase italic leading-none mt-1">Compounds only the losing digit</span>
-                </div>
-                <Switch 
-                  checked={executionSettings.isAddUpEnabled} 
-                  onCheckedChange={(val) => setExecutionSettings({ isAddUpEnabled: val, isAddUpBothEnabled: val ? false : executionSettings.isAddUpBothEnabled })} 
-                />
-              </div>
-
-              <div className="flex items-center justify-between p-3 bg-white/5 rounded-lg border border-white/10">
-                <div className="flex flex-col">
-                  <span className="text-[9px] font-bold uppercase">Add Up Both</span>
-                  <span className="text-[7px] text-muted-foreground uppercase italic leading-none mt-1">Joint recovery for all trades</span>
-                </div>
-                <Switch 
-                  checked={executionSettings.isAddUpBothEnabled} 
-                  onCheckedChange={(val) => setExecutionSettings({ isAddUpBothEnabled: val, isAddUpEnabled: val ? false : executionSettings.isAddUpEnabled })} 
-                />
-              </div>
-           </div>
-
-           <div className="space-y-1.5 bg-white/5 p-3 rounded-lg border border-white/10">
-               <Label className="text-[9px] font-bold uppercase text-muted-foreground">Steps to Win</Label>
-               <Input 
-                 type="number" 
-                 min="1"
-                 className="h-10 font-code font-bold bg-background border-white/10" 
-                 value={executionSettings.addUpSteps || ''} 
-                 onChange={(e) => setExecutionSettings({ addUpSteps: e.target.value })} 
-                 disabled={isMonitoring}
-               />
-           </div>
         </div>
 
         <RatioRecoveryControl disabled={isMonitoring} contractMode="diff" />

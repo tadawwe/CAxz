@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
-import { Sparkles, Gavel, Wallet, TrendingUp, TrendingDown, Play, Square, Loader2, Hash, Zap, Trophy, Ghost, ShieldAlert, Percent } from 'lucide-react';
+import { Sparkles, Gavel, Wallet, TrendingUp, TrendingDown, Play, Square, Loader2, Hash, Zap, Trophy, Percent } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { RatioRecoveryControl } from '@/components/dashboard/ratio-recovery-control';
 
@@ -148,46 +148,6 @@ export function MagicBoxControls() {
                    </div>
                  </div>
               </div>
-           </div>
-        </div>
-
-        {/* VIRTUAL HOOK PROTOCOL SECTION */}
-        <div className="space-y-4 border-t border-white/5 pt-4">
-           <Label className="text-[10px] font-black uppercase text-accent flex items-center gap-1.5 tracking-wider">
-             <Ghost className="w-3.5 h-3.5" /> Virtual Hook Protocol
-           </Label>
-           <div className="p-4 bg-white/5 rounded-2xl border border-white/10 space-y-4">
-              <div className="flex items-center justify-between">
-                 <div className="flex flex-col">
-                    <span className="text-[10px] font-bold uppercase">Enable Virtual Hook</span>
-                    <span className="text-[8px] text-muted-foreground uppercase italic leading-none mt-1">Switches to virtual on real loss</span>
-                 </div>
-                 <Switch 
-                   checked={executionSettings.isLossHookEnabled} 
-                   onCheckedChange={(val) => setExecutionSettings({ isLossHookEnabled: val })} 
-                   disabled={isMonitoring}
-                 />
-              </div>
-              
-              {executionSettings.isLossHookEnabled && (
-                <div className="space-y-2 animate-in slide-in-from-top-2 duration-300">
-                   <Label className="text-[9px] font-bold uppercase text-muted-foreground flex items-center gap-1.5">
-                      <ShieldAlert className="w-3 h-3 text-red-500" /> Real Loss Threshold
-                   </Label>
-                   <Input 
-                     type="number" 
-                     min="1" 
-                     className="h-11 font-code font-black text-lg bg-background border-red-500/20" 
-                     value={executionSettings.lossHook} 
-                     onChange={(e) => setExecutionSettings({ lossHook: e.target.value })} 
-                     disabled={isMonitoring}
-                     placeholder="Number of losses..."
-                   />
-                   <p className="text-[7px] text-muted-foreground uppercase leading-tight italic">
-                      After {executionSettings.lossHook} real loss(es), the system will switch to Virtual Mode until a win is achieved.
-                   </p>
-                </div>
-              )}
            </div>
         </div>
 

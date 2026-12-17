@@ -13,6 +13,8 @@ export type Tick = {
   quote: number;
   epoch: number;
   id: string;
+  pip_size?: number;
+  seq?: number;
 };
 
 export type TradeHistoryItem = {
@@ -36,6 +38,8 @@ export type TradeHistoryItem = {
   derivSynced?: boolean;
   derivProfit?: number;
   payoutRatioUsed?: number;
+  minExitEpoch?: number;
+  waitingForEntryAlignment?: boolean;
 };
 
 export type PayoutChecklistSource =
@@ -151,10 +155,6 @@ export type ExecutionSettings = {
   stopLoss: string;
   maxMartingale: string;
   maxMartingaleAction?: 'reset' | 'stop';
-  virtualHook: string;
-  lossHook: string;
-  isVirtualHookEnabled: boolean;
-  isLossHookEnabled: boolean;
   isVirtualShiftsEnabled: boolean;
   virtualShifts: string;
   tradeOver: boolean;
@@ -166,16 +166,6 @@ export type ExecutionSettings = {
   digitsToAnalyze: string;
   singleMartingale: boolean;
   doubleMartingale?: boolean;
-  isHedgeAdd_upEnabled: boolean;
-  isHedgeAddUpEnabled?: boolean;
-  isAddUpEnabled: boolean;
-  isAddUpBothEnabled: boolean;
-  isPartialAddUpEnabled: boolean;
-  addUpSteps: string;
-  addUpPercentage: string;
-  isDivideMartingaleEnabled: boolean;
-  isStepMartingaleEnabled: boolean;
-  divideMartingaleSteps: string;
   entryDigits: string;
   continuityDiffThreshold: string;
   isAutoMartingaleEnabled: boolean;
@@ -296,7 +286,7 @@ export interface DerivContextType {
   networkStrength: number;
   networkLatencyMs: number | null;
   networkQuality: 'excellent' | 'good' | 'fair' | 'poor' | 'offline';
-  aiGaps: { over: number[]; under: number[] };
+  aiGaps: { over: number[]; under: number[]; allMissing?: number[]; samplesCount?: number };
   refreshCountdown: number | null;
   fetchHistoricalData: (count: number) => void;
   historicalAnalysis: HistoricalAnalysisResult | null;
@@ -306,7 +296,6 @@ export interface DerivContextType {
   dexHunterCount: number;
   highestPeakValue: number;
   resetDexPeak: () => void;
-  addUpStep: number;
   magicSignal: { type: string; text: string; confidence?: number; barrier?: number } | null;
   savedTokens: SavedToken[];
   removeSavedToken: (token: string) => void;

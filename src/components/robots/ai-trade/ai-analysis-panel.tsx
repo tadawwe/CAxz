@@ -9,19 +9,25 @@ import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { BrainCircuit, Bot, Target as HunterIcon, Search, Crosshair } from 'lucide-react';
+import { BrainCircuit, Bot, Target as HunterIcon, Search } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 
 export function AIAnalysisPanel() {
   const { 
     strategyParams, setStrategyParams,
+    executionSettings, currentTicks,
     isBotEnabled, setIsBotEnabled, isHunterEnabled, isHunterActive, setIsHunterEnabled, 
     isMonitoring, setIsMonitoring,
-    executionSettings, setExecutionSettings, aiGaps
+    aiGaps
   } = useDeriv();
 
   const isEvenOddMode = strategyParams.aiScannerMode === 'even_odd';
+  const rawWindow = parseInt(String(executionSettings.tickSample || '').trim(), 10);
+  const activeWindow = aiGaps.samplesCount ?? (Number.isFinite(rawWindow) && rawWindow >= 1 ? rawWindow : 20);
+  const loadedTicksCount = Math.min(currentTicks.length, activeWindow);
+  const windowReady = currentTicks.length >= activeWindow;
+  const allMissingDigits = aiGaps.allMissing ?? Array.from(new Set([...aiGaps.over, ...aiGaps.under])).sort((a, b) => a - b);
 
   return (
     <Card className="shadow-lg border-primary/20 bg-card overflow-hidden">
@@ -55,51 +61,21 @@ export function AIAnalysisPanel() {
         </div>
       </CardHeader>
       <CardContent className="p-3 md:pt-4 space-y-4">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="space-y-1.5">
-            <Label className="text-[9px] font-black uppercase text-primary tracking-wider">Scanner Strategy</Label>
-            <Select 
-              value={strategyParams.aiScannerMode} 
-              onValueChange={(val: any) => setStrategyParams({ aiScannerMode: val })}
-              disabled={isMonitoring}
-            >
-              <SelectTrigger className="h-10 text-xs font-bold bg-background border-white/10">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="over_under" className="text-xs">Over / Under Anomaly</SelectItem>
-                <SelectItem value="even_odd" className="text-xs">Even / Odd Anomaly</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-1.5">
-            <Label className="text-[9px] font-bold uppercase text-muted-foreground tracking-wider">Analysis Window</Label>
-            <Input 
-              type="number" 
-              className="h-10 text-xs font-bold bg-background border-white/10" 
-              value={executionSettings.tickSample} 
-              onChange={(e) => setExecutionSettings({ tickSample: e.target.value })} 
-              disabled={isMonitoring}
-              placeholder="e.g. 20"
-            />
-          </div>
-        </div>
-
-        <div className="space-y-4 border-t border-white/5 pt-4">
-           <Label className="text-[10px] font-black uppercase text-primary tracking-wider flex items-center gap-1.5">
-             <Crosshair className="w-3.5 h-3.5" /> Analysis Threshold
-           </Label>
-           <div className="space-y-1.5">
-              <Label className="text-[9px] font-bold uppercase text-muted-foreground">Missing Digits Target</Label>
-              <Input 
-                type="number" 
-                className="h-10 text-xs font-bold bg-background border-primary/20" 
-                value={strategyParams.aiMissingDigitsCount} 
-                onChange={(e) => setStrategyParams({ aiMissingDigitsCount: e.target.value })} 
-                disabled={isMonitoring}
-                placeholder="e.g. 3"
-              />
-           </div>
+        <div className="space-y-1.5">
+          <Label className="text-[9px] font-black uppercase text-primary tracking-wider">Scanner Strategy</Label>
+          <Select 
+            value={strategyParams.aiScannerMode} 
+            onValueChange={(val: any) => setStrategyParams({ aiScannerMode: val })}
+            disabled={isMonitoring}
+          >
+            <SelectTrigger className="h-10 text-xs font-bold bg-background border-white/10">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="over_under" className="text-xs">Over / Under Anomaly</SelectItem>
+              <SelectItem value="even_odd" className="text-xs">Even / Odd Anomaly</SelectItem>
+            </SelectContent>
+          </Select>
         </div>
 
         {!isEvenOddMode && (
@@ -128,6 +104,16 @@ export function AIAnalysisPanel() {
         )}
 
         <div className="space-y-4 py-3 bg-background rounded-xl p-3 border border-dashed border-white/10">
+           <div className="flex items-center justify-between text-[8px] font-bold uppercase text-muted-foreground border-b border-white/5 pb-2">
+              <span>Window: Last {activeWindow} Digits ({loadedTicksCount}/{activeWindow})</span>
+              <span>
+                {!windowReady
+                  ? 'Collecting Window...'
+                  : allMissingDigits.length > 0
+                    ? `All Missing: ${allMissingDigits.join(', ')}`
+                    : 'All 0-9 Present'}
+              </span>
+           </div>
            <div className="flex flex-col gap-3">
               <div className="space-y-2">
                  <div className="flex items-center justify-between">
@@ -144,7 +130,9 @@ export function AIAnalysisPanel() {
                         {d}
                       </span>
                     )) : (
-                      <span className="text-[8px] text-muted-foreground italic uppercase">No Gaps Detected...</span>
+                      <span className="text-[8px] text-muted-foreground italic uppercase">
+                        {windowReady ? 'No Gaps Detected...' : `Waiting for ${activeWindow} Ticks...`}
+                      </span>
                     )}
                  </div>
               </div>
@@ -164,7 +152,9 @@ export function AIAnalysisPanel() {
                         {d}
                       </span>
                     )) : (
-                      <span className="text-[8px] text-muted-foreground italic uppercase">No Gaps Detected...</span>
+                      <span className="text-[8px] text-muted-foreground italic uppercase">
+                        {windowReady ? 'No Gaps Detected...' : `Waiting for ${activeWindow} Ticks...`}
+                      </span>
                     )}
                  </div>
               </div>

@@ -9,7 +9,7 @@ import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Calculator, Play, Loader2, Binary, Layers, Target as HunterIcon, Microscope, Hash, TrendingUp, Square, Zap, History, ShieldAlert, Ghost, ArrowLeftRight, Percent, Crosshair } from 'lucide-react';
+import { Calculator, Play, Loader2, Binary, Layers, Target as HunterIcon, Microscope, Hash, TrendingUp, Square, Zap, History, ShieldAlert, ArrowLeftRight, Percent, Crosshair } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { RatioRecoveryControl } from '@/components/dashboard/ratio-recovery-control';
 import { calcAutoMartingaleLoss, calcRecoveryStake, getAutoMartingaleNextStake, getContractYieldKey } from '@/lib/ratio-recovery';
@@ -354,50 +354,7 @@ export function CalculationDexControls() {
            </div>
         </div>
 
-        {/* Step 3: Virtual Hook Protocol */}
-        <div className="space-y-4 border-t border-white/5 pt-4">
-           <Label className="text-[10px] font-black uppercase text-accent flex items-center gap-1.5 tracking-wider">
-             <Ghost className="w-3.5 h-3.5" /> Virtual Hook Protocol
-           </Label>
-           <div className="p-4 bg-white/5 rounded-2xl border border-white/10 space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="flex flex-col">
-                  <span className="text-[10px] font-bold uppercase text-foreground">Enable Protocol</span>
-                  <p className="text-[8px] text-muted-foreground uppercase italic leading-none mt-1">Wait for Virtual losses before trading Real</p>
-                </div>
-                <Switch 
-                  checked={executionSettings.isLossHookEnabled} 
-                  onCheckedChange={(val) => setExecutionSettings({
-                    isLossHookEnabled: val,
-                    ...(val ? { isVirtualShiftsEnabled: false } : {})
-                  })}
-                  disabled={isMonitoringDex}
-                />
-              </div>
-              
-              {executionSettings.isLossHookEnabled && (
-                <div className="space-y-2 animate-in slide-in-from-top-2 duration-300">
-                  <Label className="text-[9px] font-bold uppercase text-muted-foreground flex items-center gap-1.5">
-                    Consecutive Virtual Losses
-                  </Label>
-                  <Input 
-                    type="number" 
-                    min="1"
-                    className="h-11 font-code font-black text-lg bg-background border-primary/20" 
-                    value={executionSettings.lossHook} 
-                    onChange={(e) => setExecutionSettings({ lossHook: e.target.value })} 
-                    disabled={isMonitoringDex}
-                    placeholder="e.g. 3"
-                  />
-                  <p className="text-[7px] text-muted-foreground uppercase italic leading-tight">
-                    System will switch to REAL after {executionSettings.lossHook} virtual losses. Returns to Virtual on REAL win.
-                  </p>
-                </div>
-              )}
-           </div>
-        </div>
-
-        {/* Step 3.5: Virtual Shifts Protocol */}
+        {/* Step 3: Virtual Shifts Protocol */}
         <div className="space-y-4 border-t border-white/5 pt-4">
            <Label className="text-[10px] font-black uppercase text-primary flex items-center gap-1.5 tracking-wider">
              <ArrowLeftRight className="w-3.5 h-3.5" /> Virtual Shifts
@@ -412,7 +369,6 @@ export function CalculationDexControls() {
                   checked={executionSettings.isVirtualShiftsEnabled ?? false} 
                   onCheckedChange={(val) => setExecutionSettings({
                     isVirtualShiftsEnabled: val,
-                    ...(val ? { isLossHookEnabled: false } : {})
                   })}
                   disabled={isMonitoringDex}
                 />

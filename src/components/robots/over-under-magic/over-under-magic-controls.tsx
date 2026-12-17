@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Wand2, Target as HunterIcon, TrendingUp, TrendingDown, Play, Square, Loader2, Binary, CircleDot, ShieldAlert, Zap, Bot, Hash, Sparkles, ShieldCheck, Globe, Percent } from 'lucide-react';
+import { Wand2, Target as HunterIcon, TrendingUp, TrendingDown, Play, Square, Loader2, Binary, ShieldAlert, Zap, Bot, Hash, Sparkles, ShieldCheck, Globe, Percent } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { RatioRecoveryControl } from '@/components/dashboard/ratio-recovery-control';
 
@@ -242,35 +242,6 @@ export function OverUnderMagicControls() {
                     disabled={isMonitoring}
                   />
                 </div>
-              </div>
-           </div>
-        </div>
-
-        <div className="space-y-2 border-t border-white/5 pt-3">
-           <Label className="text-[9px] font-bold uppercase text-primary flex items-center gap-1.5">
-             <CircleDot className="w-3 h-3" /> Add Up Protocol (Compounding)
-           </Label>
-           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div className="flex items-center justify-between p-2 bg-white/5 rounded-lg border border-white/10">
-                <div className="flex flex-col">
-                  <span className="text-[9px] font-bold uppercase">Enable Add Up</span>
-                  <span className="text-[7px] text-muted-foreground uppercase italic">Compounds win profit into next stake</span>
-                </div>
-                <Switch 
-                  checked={executionSettings.isAddUpEnabled} 
-                  onCheckedChange={(val) => setExecutionSettings({ isAddUpEnabled: val })} 
-                />
-              </div>
-              <div className="space-y-1">
-                 <Label className="text-[8px] font-bold uppercase text-muted-foreground">Steps to Win</Label>
-                 <Input 
-                   type="number" 
-                   min="1"
-                   className="h-8 font-code text-xs bg-background border-white/10" 
-                   value={executionSettings.addUpSteps} 
-                   onChange={(e) => setExecutionSettings({ addUpSteps: e.target.value })} 
-                   disabled={isMonitoring}
-                 />
               </div>
            </div>
         </div>

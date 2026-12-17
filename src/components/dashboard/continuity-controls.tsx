@@ -9,7 +9,7 @@ import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Infinity, Play, Square, Loader2, Wallet, Target as HunterIcon, CircleDot, Binary } from 'lucide-react';
+import { Infinity, Play, Square, Loader2, Wallet, Target as HunterIcon, Binary } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 export function ContinuityControls() {
@@ -90,36 +90,6 @@ export function ContinuityControls() {
             </div>
           </div>
         )}
-
-        <div className="space-y-4 border-t border-white/5 pt-4">
-           <Label className="text-[10px] font-black uppercase text-primary flex items-center gap-1.5 tracking-wider">
-             <CircleDot className="w-3.5 h-3.5" /> Add Up Protocol (Compounding)
-           </Label>
-           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="flex items-center justify-between p-3 bg-white/5 rounded-lg border border-white/10">
-                <div className="flex flex-col">
-                  <span className="text-[10px] font-bold uppercase">Enable Add Up</span>
-                  <span className="text-[8px] text-muted-foreground uppercase italic leading-none mt-1">Compounds profit after recovery</span>
-                </div>
-                <Switch 
-                  checked={executionSettings.isAddUpEnabled} 
-                  onCheckedChange={(val) => setExecutionSettings({ isAddUpEnabled: val })} 
-                  disabled={isMonitoring}
-                />
-              </div>
-              <div className="space-y-1.5">
-                 <Label className="text-[9px] font-bold uppercase text-muted-foreground">Steps to Win</Label>
-                 <Input 
-                   type="number" 
-                   min="1"
-                   className="h-10 font-code font-bold bg-background border-white/10" 
-                   value={executionSettings.addUpSteps} 
-                   onChange={(e) => setExecutionSettings({ addUpSteps: e.target.value })} 
-                   disabled={isMonitoring}
-                 />
-              </div>
-           </div>
-        </div>
 
         {isMonitoring && protocolStatus.message && (
           <div className="p-3 rounded-xl bg-primary/10 border border-primary/30 animate-in fade-in slide-in-from-top-2 duration-300">

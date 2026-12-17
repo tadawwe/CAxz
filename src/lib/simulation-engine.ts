@@ -84,8 +84,22 @@ export function formatContractLabel(type: string, barrier?: number | string): st
   return clean || 'CONTRACT';
 }
 
-export function getMarketPrecision(symbol: string): number {
+const LIVE_MARKET_PRECISION: Record<string, number> = {};
+
+export function recordMarketPrecision(symbol: string, pipSize?: number | null): void {
+  if (!symbol || typeof pipSize !== 'number' || !Number.isFinite(pipSize)) return;
+  const normalized = Math.max(0, Math.min(8, Math.floor(pipSize)));
+  LIVE_MARKET_PRECISION[symbol.toUpperCase()] = normalized;
+}
+
+export function getMarketPrecision(symbol: string, pipSizeOverride?: number): number {
+  if (typeof pipSizeOverride === 'number' && Number.isFinite(pipSizeOverride)) {
+    return Math.max(0, Math.min(8, Math.floor(pipSizeOverride)));
+  }
   const s = (symbol || '').toUpperCase();
+  if (s && LIVE_MARKET_PRECISION[s] !== undefined) {
+    return LIVE_MARKET_PRECISION[s];
+  }
   if (s.startsWith('1HZ')) return 2;
   if (s.includes('100')) return 2;
   if (s.includes('75') || s.includes('50')) return 4;
@@ -93,9 +107,9 @@ export function getMarketPrecision(symbol: string): number {
   return 2;
 }
 
-export function getDigit(quote: number, symbol: string): number {
+export function getDigit(quote: number, symbol: string, pipSizeOverride?: number): number {
   if (!Number.isFinite(quote)) return NaN;
-  const precision = getMarketPrecision(symbol);
+  const precision = getMarketPrecision(symbol, pipSizeOverride);
   const str = quote.toFixed(precision);
   return parseInt(str.charAt(str.length - 1), 10);
 }
@@ -142,12 +156,13 @@ export function settleSimulatedTrade(
   exitQuote: number,
   currentBalance: number,
   symbol: string,
-  payoutRatioOverride?: number
+  payoutRatioOverride?: number,
+  pipSizeOverride?: number
 ): SimulationResult {
   let won = false;
   const contract = trade.contract_type;
   const barrier = trade.barrier !== undefined ? Number(trade.barrier) : 0;
-  const lastDigit = getDigit(exitQuote, symbol);
+  const lastDigit = getDigit(exitQuote, symbol, pipSizeOverride);
 
   if (contract === 'DIGITEVEN') won = lastDigit % 2 === 0;
   else if (contract === 'DIGITODD') won = lastDigit % 2 !== 0;

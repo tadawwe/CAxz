@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
-import { Wand2, Hash, Target as HunterIcon, TrendingUp, TrendingDown, Sparkles, ShieldCheck, Play, Square, Loader2, GitMerge, Plus, Divide, Binary, Info, CircleDot } from 'lucide-react';
+import { Wand2, Hash, Target as HunterIcon, TrendingUp, TrendingDown, Sparkles, ShieldCheck, Play, Square, Loader2, Binary } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 export function OverUnderMagicControls() {
@@ -122,64 +122,6 @@ export function OverUnderMagicControls() {
              </p>
           </div>
         )}
-
-        <div className="space-y-2 border-t border-white/5 pt-3">
-           <Label className="text-[9px] font-bold uppercase text-primary flex items-center gap-1.5">
-             <CircleDot className="w-3 h-3" /> Add Up Protocol (Compounding)
-           </Label>
-           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div className="flex items-center justify-between p-2 bg-white/5 rounded-lg border border-white/10">
-                <div className="flex flex-col">
-                  <span className="text-[9px] font-bold uppercase">Enable Add Up</span>
-                  <span className="text-[7px] text-muted-foreground uppercase italic">Compounds win profit into next stake</span>
-                </div>
-                <Switch 
-                  checked={executionSettings.isAddUpEnabled} 
-                  onCheckedChange={(val) => setExecutionSettings({ isAddUpEnabled: val })} 
-                />
-              </div>
-              <div className="space-y-1">
-                 <Label className="text-[8px] font-bold uppercase text-muted-foreground">Steps to Win</Label>
-                 <Input 
-                   type="number" 
-                   min="1"
-                   className="h-8 font-code text-xs bg-background border-white/10" 
-                   value={executionSettings.addUpSteps} 
-                   onChange={(e) => setExecutionSettings({ addUpSteps: e.target.value })} 
-                   disabled={isMonitoring}
-                 />
-              </div>
-           </div>
-        </div>
-
-        <div className="space-y-2 border-t border-white/5 pt-3">
-           <Label className="text-[9px] font-bold uppercase text-primary flex items-center gap-1.5">
-             <Divide className="w-3 h-3" /> Divide Martingale Protocol
-           </Label>
-           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div className="flex items-center justify-between p-2 bg-white/5 rounded-lg border border-white/10">
-                <div className="flex flex-col">
-                  <span className="text-[9px] font-bold uppercase">Enable Protocol</span>
-                  <span className="text-[7px] text-muted-foreground uppercase italic">Splits recovery across multiple trades</span>
-                </div>
-                <Switch 
-                  checked={executionSettings.isDivideMartingaleEnabled} 
-                  onCheckedChange={(val) => setExecutionSettings({ isDivideMartingaleEnabled: val })} 
-                />
-              </div>
-              <div className="space-y-1">
-                 <Label className="text-[8px] font-bold uppercase text-muted-foreground">Steps (Split Into)</Label>
-                 <Input 
-                   type="number" 
-                   min="2"
-                   className="h-8 font-code text-xs bg-background border-white/10" 
-                   value={executionSettings.divideMartingaleSteps} 
-                   onChange={(e) => setExecutionSettings({ divideMartingaleSteps: e.target.value })} 
-                   disabled={isMonitoring}
-                 />
-              </div>
-           </div>
-        </div>
 
         <div className="space-y-2 border-t border-white/5 pt-3">
            <Label className="text-[9px] font-bold uppercase text-primary flex items-center gap-1.5">

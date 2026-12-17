@@ -169,7 +169,6 @@ export function RatioRecoveryControl({ disabled = false, contractMode = 'auto' }
                 ...(val
                   ? {
                       isAutoMartingaleEnabled: false,
-                      isDivideMartingaleEnabled: false,
                     }
                   : {}),
               })

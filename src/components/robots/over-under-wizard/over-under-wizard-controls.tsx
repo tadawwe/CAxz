@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
-import { Zap, Hash, Target as HunterIcon, TrendingUp, TrendingDown, Sparkles, ShieldCheck, Play, Square, Loader2, Divide, Binary, CircleDot, ShieldAlert, Crosshair } from 'lucide-react';
+import { Zap, Target as HunterIcon, TrendingUp, TrendingDown, Sparkles, ShieldCheck, Play, Square, Loader2, Binary, ShieldAlert } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { toast } from '@/hooks/use-toast';
 import { calculateSimulationProfit } from '@/lib/simulation-engine';
@@ -121,7 +121,7 @@ export function OverUnderWizardControls() {
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-4 py-3 bg-background rounded-xl p-3 border border-dashed border-primary/20">
+        <div className="py-3 bg-background rounded-xl p-3 border border-dashed border-primary/20">
            <div className="flex items-center justify-between p-2 bg-white/5 rounded-lg border border-white/10">
               <div className="flex flex-col">
                 <span className="text-[9px] font-bold uppercase">Single recovery</span>
@@ -134,21 +134,6 @@ export function OverUnderWizardControls() {
                     return;
                   }
                   setExecutionSettings({ singleMartingale: val });
-                }} 
-              />
-           </div>
-           <div className="flex items-center justify-between p-2 bg-white/5 rounded-lg border border-white/10">
-              <div className="flex flex-col">
-                <span className="text-[9px] font-bold uppercase">Compounding Recovery</span>
-              </div>
-              <Switch 
-                checked={executionSettings.isHedgeAddUpEnabled} 
-                onCheckedChange={(val) => {
-                  if (val && (!executionSettings.tradeOver || !executionSettings.tradeUnder)) {
-                    toast({ variant: "destructive", title: "Protocol Alert", description: "Wizard requires dual directions for Compounding." });
-                    return;
-                  }
-                  setExecutionSettings({ isHedgeAddUpEnabled: val });
                 }} 
               />
            </div>
@@ -207,62 +192,6 @@ export function OverUnderWizardControls() {
           </div>
         )}
 
-        <div className="space-y-2 border-t border-white/5 pt-3">
-           <Label className="text-[9px] font-bold uppercase text-primary flex items-center gap-1.5">
-             <CircleDot className="w-3 h-3" /> Standard Compounding
-           </Label>
-           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div className="flex items-center justify-between p-2 bg-white/5 rounded-lg border border-white/10">
-                <div className="flex flex-col">
-                  <span className="text-[9px] font-bold uppercase">Enable Add Up</span>
-                </div>
-                <Switch 
-                  checked={executionSettings.isAddUpEnabled} 
-                  onCheckedChange={(val) => setExecutionSettings({ isAddUpEnabled: val, isDivideMartingaleEnabled: val ? false : executionSettings.isDivideMartingaleEnabled })} 
-                />
-              </div>
-              <div className="space-y-1">
-                 <Label className="text-[8px] font-bold uppercase text-muted-foreground">Steps</Label>
-                 <Input 
-                   type="number" 
-                   min="1"
-                   className="h-8 font-code text-xs bg-background border-white/10" 
-                   value={executionSettings.addUpSteps || ''} 
-                   onChange={(e) => setExecutionSettings({ addUpSteps: e.target.value })} 
-                   disabled={isMonitoring}
-                 />
-              </div>
-           </div>
-        </div>
-
-        <div className="space-y-2 border-t border-white/5 pt-3">
-           <Label className="text-[9px] font-bold uppercase text-primary flex items-center gap-1.5">
-             <Divide className="w-3 h-3" /> Split Recovery Protocol
-           </Label>
-           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div className="flex items-center justify-between p-2 bg-white/5 rounded-lg border border-white/10">
-                <div className="flex flex-col">
-                  <span className="text-[9px] font-bold uppercase">Enable Split</span>
-                </div>
-                <Switch 
-                  checked={executionSettings.isDivideMartingaleEnabled} 
-                  onCheckedChange={(val) => setExecutionSettings({ isDivideMartingaleEnabled: val, isAddUpEnabled: val ? false : executionSettings.isAddUpEnabled })} 
-                />
-              </div>
-              <div className="space-y-1">
-                 <Label className="text-[8px] font-bold uppercase text-muted-foreground">Divisions</Label>
-                 <Input 
-                   type="number" 
-                   min="2"
-                   className="h-8 font-code text-xs bg-background border-white/10" 
-                   value={executionSettings.divideMartingaleSteps || ''} 
-                   onChange={(e) => setExecutionSettings({ divideMartingaleSteps: e.target.value })} 
-                   disabled={isMonitoring}
-                 />
-              </div>
-           </div>
-        </div>
-
         <RatioRecoveryControl disabled={isMonitoring} contractMode="over_under" />
 
         <div className="space-y-2 border-t border-white/5 pt-3">
@@ -278,7 +207,6 @@ export function OverUnderWizardControls() {
                     setExecutionSettings({ 
                       tradeOver: val,
                       singleMartingale: (val && executionSettings.tradeUnder) ? executionSettings.singleMartingale : false,
-                      isHedgeAddUpEnabled: (val && executionSettings.tradeUnder) ? executionSettings.isHedgeAddUpEnabled : false
                     });
                   }} 
                 />
@@ -291,7 +219,6 @@ export function OverUnderWizardControls() {
                     setExecutionSettings({ 
                       tradeUnder: val,
                       singleMartingale: (val && executionSettings.tradeOver) ? executionSettings.singleMartingale : false,
-                      isHedgeAddUpEnabled: (val && executionSettings.tradeOver) ? executionSettings.isHedgeAddUpEnabled : false
                     });
                   }} 
                 />

@@ -153,6 +153,9 @@ export async function POST(request: Request) {
         transaction_id: tx.transaction_id,
         buy_price: tx.buy_price,
         ...(Number.isFinite(txPayoutNum) && txPayoutNum > 0 ? { payout: txPayoutNum } : {}),
+        ...(tx.purchase_time !== undefined ? { purchase_time: tx.purchase_time } : {}),
+        ...(tx.date_start !== undefined ? { date_start: tx.date_start } : {}),
+        ...(tx.start_time !== undefined ? { start_time: tx.start_time } : {}),
         ...(verifiedRatio !== null ? { checklist_payout_ratio: verifiedRatio } : {}),
         ...(expectedNetProfit !== null ? { expected_net_profit: expectedNetProfit } : {}),
       }

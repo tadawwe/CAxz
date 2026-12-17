@@ -8,7 +8,7 @@ import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Hash, Target as HunterIcon, Play, Square, Loader2, BarChart3, Settings2, ShieldAlert, Binary } from 'lucide-react';
+import { Hash, Target as HunterIcon, Play, Square, Loader2, BarChart3, Settings2, Binary } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { RatioRecoveryControl } from '@/components/dashboard/ratio-recovery-control';
 
@@ -114,38 +114,11 @@ export function DigitMatchControls() {
              </div>
           </div>
         ) : (
-          <div className="space-y-4">
-            <div className="p-4 bg-primary/5 border border-dashed border-primary/20 rounded-xl text-center">
-              <p className="text-[10px] font-bold text-primary uppercase tracking-widest leading-relaxed">
-                Exit Digit Synchronization Active<br/>
-                <span className="text-[8px] text-muted-foreground opacity-80">Trading match based on previous settlement digit</span>
-              </p>
-            </div>
-            
-            <div className="space-y-4 border-t border-white/5 pt-4">
-               <Label className="text-[10px] font-black uppercase text-accent flex items-center gap-1.5 tracking-wider">
-                 <ShieldAlert className="w-3.5 h-3.5" /> Loss Hook Protocol (Virtual Hunt)
-               </Label>
-               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="space-y-1.5">
-                     <Label className="text-[9px] font-bold uppercase text-muted-foreground">Required Virtual Losses</Label>
-                     <Input 
-                       type="number" 
-                       min="0"
-                       placeholder="0 to disable..."
-                       className="h-10 font-code font-bold bg-background border-white/10" 
-                       value={executionSettings.lossHook} 
-                       onChange={(e) => setExecutionSettings({ lossHook: e.target.value })} 
-                       disabled={isMonitoring}
-                     />
-                  </div>
-                  <div className="flex items-center justify-center p-3 bg-white/5 rounded-lg border border-white/10">
-                    <p className="text-[8px] text-muted-foreground uppercase italic leading-tight text-center">
-                      Waits for streak of losses in virtual before hooking to real balance
-                    </p>
-                  </div>
-               </div>
-            </div>
+          <div className="p-4 bg-primary/5 border border-dashed border-primary/20 rounded-xl text-center">
+            <p className="text-[10px] font-bold text-primary uppercase tracking-widest leading-relaxed">
+              Exit Digit Synchronization Active<br/>
+              <span className="text-[8px] text-muted-foreground opacity-80">Trading match based on previous settlement digit</span>
+            </p>
           </div>
         )}
 

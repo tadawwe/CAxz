@@ -16,7 +16,7 @@ export function TickTape() {
     const prevTick = currentTicks[globalIndex + 1];
     const isUp = prevTick ? tick.quote > prevTick.quote : null;
     
-    const precision = getMarketPrecision(selectedSymbol);
+    const precision = getMarketPrecision(selectedSymbol, tick.pip_size);
     const str = tick.quote.toFixed(precision);
     const digit = str.charAt(str.length - 1);
     
