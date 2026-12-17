@@ -2990,6 +2990,7 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
               stepTargetProfit: Number(parsedRatio.stepTargetProfit) || 0,
               modeLossesAccumulator: Number(parsedRatio.modeLossesAccumulator) || 0,
               subLossPool: Number(parsedRatio.subLossPool) || 0,
+              awaitingBaseWin: Boolean(parsedRatio.awaitingBaseWin),
             };
             ratioRecoveryStateRef.current = normalizedRatio;
             setRatioRecoveryState(normalizedRatio);
@@ -3986,10 +3987,12 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
             ? `VIRTUAL SHIFT ACTIVE (MTG LVL ${currentMartingaleLevel} PAUSED)`
             : executionSettings.isRatioRecoveryEnabled
               ? (ratioRecoveryState.mode === 0
-                  ? (ratioRecoveryState.defaultStageLoss > 0
-                      ? `RATIO DEFAULT STAGE · LOSS $${ratioRecoveryState.defaultStageLoss.toFixed(2)} (${ratioRecoveryState.consecutiveLossesInMode}/${executionSettings.ratioConsecutivesToSwitch || '3'})`
-                      : 'RATIO RECOVERY · DEFAULT STAGE')
-                  : `RATIO MODE ${ratioRecoveryState.mode} · TARGET $${ratioRecoveryState.modePoolTarget.toFixed(2)} (${ratioRecoveryState.subLossPool > 0 ? `SUB-RECOVERY $${ratioRecoveryState.subLossPool.toFixed(2)}` : `STEP $${ratioRecoveryState.stepTargetProfit.toFixed(2)}`})`)
+                  ? (ratioRecoveryState.consecutiveLossesInMode > 0
+                      ? `RATIO COUNT STAGE · LOSS $${ratioRecoveryState.defaultStageLoss.toFixed(2)} (${ratioRecoveryState.consecutiveLossesInMode}/${executionSettings.ratioConsecutivesToSwitch || '3'})`
+                      : 'RATIO RECOVERY · COUNT STAGE')
+                  : ratioRecoveryState.awaitingBaseWin
+                    ? `RATIO STEP PAUSED · BASE STAKE UNTIL WIN · POOL $${ratioRecoveryState.modePoolTarget.toFixed(2)}`
+                    : `RATIO STEP RECOVERY · POOL $${ratioRecoveryState.modePoolTarget.toFixed(2)} (STEP $${ratioRecoveryState.stepTargetProfit.toFixed(2)} / ${executionSettings.ratioStepRecovery || '3'})`)
               : (activeRobotId === 'calculation_dex' && executionSettings.isVirtualShiftsEnabled)
                 ? `REAL ACCOUNT · ${consecutiveRealLosses}/${Math.max(1, parseInt(executionSettings.virtualShifts || '2', 10) || 2)} LOSSES TO SHIFT · LVL ${currentMartingaleLevel}`
                 : (isHunterEnabled && isHunterActive)

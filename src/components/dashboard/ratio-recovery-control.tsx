@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Scale, Percent } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { getContractYieldKey, getRatioRecoveryNextStake, RATIO_RECOVERY_PROFIT_BUFFER } from '@/lib/ratio-recovery';
+import { getContractYieldKey, getRatioRecoveryNextStake } from '@/lib/ratio-recovery';
 
 interface RatioRecoveryControlProps {
   disabled?: boolean;
@@ -158,7 +158,7 @@ export function RatioRecoveryControl({ disabled = false, contractMode = 'auto' }
           <div className="flex flex-col">
             <span className="text-[10px] font-bold uppercase text-foreground">Enable Ratio Recovery</span>
             <p className="text-[8px] text-muted-foreground uppercase italic leading-none mt-1">
-              Exact Deriv payout recovery · Shifts to Mode 1 (+${RATIO_RECOVERY_PROFIT_BUFFER.toFixed(2)}) after consecutive losses
+              Flat-stake loss count · Shifts to Step Recovery at Count to switch &amp; drops to base stake on step loss
             </p>
           </div>
           <Switch
@@ -182,7 +182,7 @@ export function RatioRecoveryControl({ disabled = false, contractMode = 'auto' }
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-1.5">
                 <Label className="text-[9px] font-bold uppercase text-muted-foreground">
-                  Consecutives to switch
+                  Count to switch
                 </Label>
                 <Input
                   type="number"
@@ -232,26 +232,32 @@ export function RatioRecoveryControl({ disabled = false, contractMode = 'auto' }
               <div>
                 <span className="text-muted-foreground uppercase block">Stage</span>
                 <span className={cn("font-black uppercase", ratioRecoveryState.mode > 0 ? "text-amber-400" : "text-primary")}>
-                  {ratioRecoveryState.mode === 0 ? 'Default Stage' : `Mode ${ratioRecoveryState.mode}`}
-                </span>
-              </div>
-              <div>
-                <span className="text-muted-foreground uppercase block">Consec. Losses</span>
-                <span className="font-black text-foreground">
-                  {ratioRecoveryState.consecutiveLossesInMode}/{switchLimit}
+                  {ratioRecoveryState.mode === 0
+                    ? 'Count Stage'
+                    : ratioRecoveryState.awaitingBaseWin
+                      ? 'Wait Base Win'
+                      : 'Step Recovery'}
                 </span>
               </div>
               <div>
                 <span className="text-muted-foreground uppercase block">
-                  {ratioRecoveryState.mode === 0 ? 'Default Loss' : ratioRecoveryState.subLossPool > 0 ? 'Sub-Loss Pool' : `Mode Pool (/${stepCount})`}
+                  {ratioRecoveryState.mode === 0 ? 'Loss Count' : 'Steps'}
+                </span>
+                <span className="font-black text-foreground">
+                  {ratioRecoveryState.mode === 0
+                    ? `${ratioRecoveryState.consecutiveLossesInMode}/${switchLimit}`
+                    : `${stepCount} Steps`}
+                </span>
+              </div>
+              <div>
+                <span className="text-muted-foreground uppercase block">
+                  {ratioRecoveryState.mode === 0 ? 'Accum. Loss' : `Loss Pool (/${stepCount})`}
                 </span>
                 <span className="font-black text-red-400">
                   $
                   {(ratioRecoveryState.mode === 0
                     ? ratioRecoveryState.defaultStageLoss
-                    : ratioRecoveryState.subLossPool > 0
-                      ? ratioRecoveryState.subLossPool
-                      : ratioRecoveryState.modePoolTarget
+                    : ratioRecoveryState.modePoolTarget
                   ).toFixed(2)}
                 </span>
               </div>
