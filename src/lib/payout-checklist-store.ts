@@ -111,9 +111,14 @@ export async function loadBackendPayoutChecklist(cookieRaw?: string): Promise<Re
 
 async function saveBackendPayoutChecklist(map: Record<string, PayoutChecklistEntry>): Promise<void> {
   globalThis.__derivPayoutChecklistStore = map;
+  const tmpWritePath = `${TMP_CHECKLIST_PATH}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
   try {
-    await fs.writeFile(TMP_CHECKLIST_PATH, JSON.stringify(map), 'utf8');
+    await fs.writeFile(tmpWritePath, JSON.stringify(map), 'utf8');
+    await fs.rename(tmpWritePath, TMP_CHECKLIST_PATH);
   } catch {
+    try {
+      await fs.unlink(tmpWritePath);
+    } catch {}
     // Non-fatal in read-only runtimes
   }
 }

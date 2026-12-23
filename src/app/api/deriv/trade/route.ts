@@ -8,6 +8,13 @@ import {
   verifySettlementAgainstBackendChecklist,
 } from '@/lib/payout-checklist-store';
 
+export const dynamic = 'force-dynamic';
+export const runtime = 'nodejs';
+
+function isTransientStatus(status: number): boolean {
+  return status === 502 || status === 503 || status === 504;
+}
+
 export async function POST(request: Request) {
   try {
     let payload: any;
@@ -40,7 +47,7 @@ export async function POST(request: Request) {
     const token = cookieStore.get('deriv_pat')?.value || bearerToken;
 
     if (!token) {
-      console.error('Deriv trade route error: Neural Session Expired (missing deriv_pat cookie and Authorization header)');
+      console.warn('Deriv trade route error: Neural Session Expired (missing deriv_pat cookie and Authorization header)');
       return NextResponse.json({ error: 'Neural Session Expired' }, { status: 401 });
     }
 
@@ -54,16 +61,22 @@ export async function POST(request: Request) {
     const barrierRequiredTypes = ['DIGITOVER', 'DIGITUNDER', 'DIGITMATCH', 'DIGITDIFF'];
     const needsBarrier = barrierRequiredTypes.includes(contract_type);
 
+    const normalizedAmount = Math.round((parseFloat(String(stake)) + Number.EPSILON) * 100) / 100;
+    const normalizedBarrier =
+      needsBarrier && barrier !== undefined && barrier !== null && String(barrier).trim() !== ''
+        ? String(barrier).trim()
+        : undefined;
+
     const body = {
       contract_parameters: {
         contract_type,
         underlying_symbol: symbol,
         currency: currency,
-        amount: parseFloat(String(stake)),
+        amount: normalizedAmount,
         basis: 'stake',
-        duration: parseInt(String(duration)),
+        duration: parseInt(String(duration), 10),
         duration_unit,
-        ...(needsBarrier && barrier !== undefined && { barrier: String(barrier) })
+        ...(normalizedBarrier !== undefined ? { barrier: normalizedBarrier } : {})
       },
       accounts: [
         {
@@ -73,28 +86,88 @@ export async function POST(request: Request) {
       ]
     };
 
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      signal: AbortSignal.timeout(15000),
-      headers: {
-        'Content-Type': 'application/json',
-        'Deriv-App-ID': DERIV_APP_ID
-      },
-      body: JSON.stringify(body)
-    });
+    const requestBodyStr = JSON.stringify(body);
+    let response: Response | null = null;
+    let lastFetchErr: any = null;
 
-    const json = await response.json().catch(() => ({ error: { message: response.statusText || 'Invalid broker response' } }));
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        response = await fetch(endpoint, {
+          method: 'POST',
+          signal: AbortSignal.timeout(15000),
+          headers: {
+            'Content-Type': 'application/json',
+            'Deriv-App-ID': DERIV_APP_ID
+          },
+          body: requestBodyStr
+        });
+
+        if (isTransientStatus(response.status) && attempt === 0) {
+          console.warn(`Deriv upstream returned transient HTTP ${response.status}; retrying once...`);
+          await new Promise((resolve) => setTimeout(resolve, 400));
+          continue;
+        }
+        break;
+      } catch (fetchErr: any) {
+        lastFetchErr = fetchErr;
+        if (attempt === 0 && fetchErr?.name !== 'TimeoutError' && fetchErr?.name !== 'AbortError') {
+          await new Promise((resolve) => setTimeout(resolve, 400));
+          continue;
+        }
+      }
+    }
+
+    if (!response) {
+      const msg = lastFetchErr?.message || 'Broker gateway unreachable';
+      console.warn('Deriv trade upstream fetch failed:', msg);
+      return NextResponse.json(
+        { error: `Broker gateway temporarily unavailable (${msg}). Please retry.`, source: 'fetch_error' },
+        { status: 502 }
+      );
+    }
+
+    const rawText = await response.text().catch(() => '');
+    let json: any = null;
+    if (rawText && rawText.trim()) {
+      try {
+        json = JSON.parse(rawText);
+      } catch {
+        json = null;
+      }
+    }
 
     if (!response.ok) {
-      const errorMsg = json.error?.message || json.message || json.error || `Handshake Error (${response.status})`;
-      console.error('Deriv trade API error:', response.status, errorMsg, json);
-      return NextResponse.json({ error: errorMsg, details: json }, { status: response.status });
+      const arrayErrorMsg =
+        Array.isArray(json?.errors) && json.errors[0]?.message
+          ? String(json.errors[0].message)
+          : null;
+      const errorMsg =
+        arrayErrorMsg ||
+        json?.error?.message ||
+        json?.message ||
+        (typeof json?.error === 'string' ? json.error : null) ||
+        (isTransientStatus(response.status)
+          ? `Broker gateway temporarily unavailable (HTTP ${response.status}). Please retry.`
+          : `Handshake Error (${response.status})`);
+      console.warn('Deriv trade API error:', response.status, errorMsg);
+      return NextResponse.json(
+        { error: errorMsg, source: 'deriv_upstream', ...(json ? { details: json } : {}) },
+        { status: response.status }
+      );
+    }
+
+    if (!json || typeof json !== 'object') {
+      console.warn('Deriv trade audit failure: Non-JSON broker response', response.status);
+      return NextResponse.json(
+        { error: 'Broker gateway returned an unreadable response. Please retry.', source: 'non_json' },
+        { status: 502 }
+      );
     }
 
     const tx = json.data?.transactions?.[0];
     
     if (!tx) {
-       console.error('Deriv trade audit failure: No transaction found', json);
+       console.warn('Deriv trade audit failure: No transaction found', json);
        return NextResponse.json({ error: 'Broker Audit Failure: No transaction found', details: json }, { status: 502 });
     }
 
@@ -109,7 +182,8 @@ export async function POST(request: Request) {
 
     const buyPriceNum = Number(tx.buy_price) > 0 ? Number(tx.buy_price) : parseFloat(String(stake));
     const txPayoutNum = Number(tx.payout);
-    const parsedBarrier = needsBarrier && barrier !== undefined && barrier !== '' ? parseInt(String(barrier), 10) : undefined;
+    const parsedBarrier =
+      normalizedBarrier !== undefined ? parseInt(normalizedBarrier, 10) : undefined;
     const rawChecklistCookie = cookieStore.get(PAYOUT_CHECKLIST_COOKIE_NAME)?.value;
 
     let verifiedRatio: number | null = null;

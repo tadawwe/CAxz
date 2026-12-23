@@ -167,6 +167,19 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
   const backendSyncedSignaturesRef = useRef<Set<string>>(new Set());
   const networkGlitchRef = useRef<boolean>(false);
   const hadNetworkGlitchPauseRef = useRef<boolean>(false);
+  const lastTradeDispatchAtRef = useRef<number>(0);
+  const lastTradeToastRef = useRef<{ msg: string; at: number }>({ msg: '', at: 0 });
+  const wsReqSeqRef = useRef<number>(1000);
+  const wsBuySymbolKeyRef = useRef<'symbol' | 'underlying_symbol'>('underlying_symbol');
+  const pendingWsBuysRef = useRef<Map<number, { resolve: (val: any) => void; reject: (err: any) => void; timer: ReturnType<typeof setTimeout> }>>(new Map());
+
+  const rejectAllPendingWsBuys = useCallback((reason: string, code = 'SocketClosed') => {
+    pendingWsBuysRef.current.forEach((pending) => {
+      clearTimeout(pending.timer);
+      pending.reject({ isDerivWsError: true, code, message: reason });
+    });
+    pendingWsBuysRef.current.clear();
+  }, []);
 
   const isChecklistEntryFixed = useCallback((entry?: PayoutChecklistEntry | null): boolean => {
     if (!entry) return false;
@@ -967,6 +980,8 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
     }
 
     const isDex = activeRobotIdRef.current === 'calculation_dex';
+    const isAiTrade = activeRobotIdRef.current === 'ai_trade';
+    const isVirtualShiftRobot = isDex || isAiTrade;
     const parsedMaxM = parseInt(settingsRef.current.maxMartingale || '0', 10);
     const maxM = Number.isFinite(parsedMaxM) && parsedMaxM > 0 ? parsedMaxM : 0;
     const dexMaxMtgAction: 'reset' | 'stop' = settingsRef.current.maxMartingaleAction === 'stop' ? 'stop' : 'reset';
@@ -995,8 +1010,8 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
     if (lastTrade) {
       const won = anyWon;
       
-      if (isDex && settingsRef.current.isVirtualShiftsEnabled) {
-        // VIRTUAL SHIFTS LOGIC (Calculation Dex)
+      if (isVirtualShiftRobot && settingsRef.current.isVirtualShiftsEnabled) {
+        // VIRTUAL SHIFTS LOGIC (Calculation Dex & AI Trade)
         if (lastTrade.is_virtual_trade) {
           // Stay in virtual until 1 win; real martingale stays paused and no martingale applies in virtual
           if (won) {
@@ -1766,6 +1781,20 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
         }
 
         if (data.error) {
+          const errReqId = Number(data.req_id ?? data.echo_req?.req_id);
+          if (Number.isFinite(errReqId) && pendingWsBuysRef.current.has(errReqId)) {
+            const pendingBuy = pendingWsBuysRef.current.get(errReqId)!;
+            pendingWsBuysRef.current.delete(errReqId);
+            clearTimeout(pendingBuy.timer);
+            pendingBuy.reject({
+              isDerivWsError: true,
+              code: data.error?.code,
+              message: data.error?.message || 'Trade rejected by broker',
+              details: data.error,
+            });
+            return;
+          }
+
           const errCode = data.error?.code;
           const errMsg = data.error?.message || 'Deriv stream fault';
           const isPingError = data.msg_type === 'ping' || Boolean(data.echo_req?.ping);
@@ -1832,6 +1861,17 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
               payoutRatio: yieldRatio,
               source: 'deriv_proposal',
             });
+          }
+          return;
+        }
+
+        if (data.msg_type === 'buy' && data.buy) {
+          const buyReqId = Number(data.req_id ?? data.echo_req?.req_id);
+          if (Number.isFinite(buyReqId) && pendingWsBuysRef.current.has(buyReqId)) {
+            const pendingBuy = pendingWsBuysRef.current.get(buyReqId)!;
+            pendingWsBuysRef.current.delete(buyReqId);
+            clearTimeout(pendingBuy.timer);
+            pendingBuy.resolve(data.buy);
           }
           return;
         }
@@ -2054,6 +2094,7 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
         pingSentAtRef.current = null;
         if (isIntentionalCloseRef.current || isUnloadingRef.current) return;
 
+        rejectAllPendingWsBuys('WebSocket disconnected during trade execution.');
         activeTradeControllersRef.current.forEach((ctrl) => ctrl.abort());
         activeTradeControllersRef.current.clear();
         if (pendingTradesRef.current.length === 0) {
@@ -2125,7 +2166,7 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
         toast({ variant: "destructive", title: "WebSocket Disconnected", description: err.message || "Retrying persistent WebSocket connection..." });
       }
     }
-  }, [getSessionToken, updateNetworkMetricsFromLatency, writeRecoverySnapshot, upsertPayoutChecklistEntry, isChecklistEntryFixed, setNetworkGlitchState]);
+  }, [getSessionToken, updateNetworkMetricsFromLatency, writeRecoverySnapshot, upsertPayoutChecklistEntry, isChecklistEntryFixed, setNetworkGlitchState, rejectAllPendingWsBuys]);
 
   useEffect(() => {
     lastTickEpochRef.current = null;
@@ -2162,9 +2203,12 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
     if (!Number.isFinite(baseStake) || baseStake <= 0) return null;
     let stake = baseStake;
 
-    // Virtual execution logic for Calculation Dex Virtual Shifts
+    // Virtual execution logic for Calculation Dex & AI Trade Virtual Shifts
+    const isVirtualShiftRobot =
+      activeRobotIdRef.current === 'calculation_dex' ||
+      activeRobotIdRef.current === 'ai_trade';
     const useVirtualShift =
-      activeRobotIdRef.current === 'calculation_dex' &&
+      isVirtualShiftRobot &&
       settingsRef.current.isVirtualShiftsEnabled &&
       (isVirtualShifted || isVirtualShiftedRef.current);
     const useVirtual = useVirtualShift;
@@ -2184,11 +2228,12 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
 
     if (useVirtual) {
       const latestVirtualTick = liveTicksRef.current[0] || currentTicks[0];
+      const cleanVirtualType = params.type.toUpperCase().replace(/^DIGIT/, '');
       const virtualItem: TradeHistoryItem = {
         id: `virtual-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
         symbol: selectedSymbol,
         type: params.type,
-        contract_type: `DIGIT${params.type.toUpperCase()}`,
+        contract_type: `DIGIT${cleanVirtualType}`,
         stake: baseStake,
         status: 'open',
         timestamp: Date.now(),
@@ -2207,6 +2252,25 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
     const account = authState.accounts[authState.activeAccountIndex];
     if (!account || isUnloadingRef.current || !isConnectedRef.current) return null;
 
+    const cleanType = params.type.toUpperCase().replace(/^DIGIT/, '');
+    const contractType = `DIGIT${cleanType}`;
+    const needsBarrier = ['DIGITOVER', 'DIGITUNDER', 'DIGITMATCH', 'DIGITDIFF'].includes(contractType);
+    const hasBarrier = needsBarrier && params.barrier !== undefined && params.barrier !== null;
+    const roundedStake = Math.round((stake + Number.EPSILON) * 100) / 100;
+    const currency = authState.currency || account.currency || 'USD';
+
+    // Lightly stagger parallel multi-target dispatches (e.g. Digit Match)
+    const isWsOpenNow = Boolean(ws.current && ws.current.readyState === WebSocket.OPEN);
+    const minDispatchGapMs = isWsOpenNow ? 45 : 110;
+    const nowMs = Date.now();
+    const scheduledAt = Math.max(nowMs, lastTradeDispatchAtRef.current + minDispatchGapMs);
+    lastTradeDispatchAtRef.current = scheduledAt;
+    const waitMs = scheduledAt - nowMs;
+    if (waitMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+      if (isUnloadingRef.current || !isConnectedRef.current || isSessionResettingRef.current) return null;
+    }
+
     const preFetchSeq = tickSequenceRef.current;
     const preFetchTick = liveTicksRef.current[0] || currentTicks[0];
     const preFetchEpoch = preFetchTick?.epoch ?? lastTickEpochRef.current ?? null;
@@ -2214,12 +2278,73 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
     const payload = JSON.stringify({
       account_id: account.account_id,
       is_virtual: account.is_virtual,
-      contract_type: `DIGIT${params.type.toUpperCase()}`,
+      contract_type: contractType,
       symbol: selectedSymbol,
-      stake: stake.toFixed(2),
-      barrier: params.barrier,
-      currency: authState.currency || account.currency || 'USD'
+      stake: roundedStake.toFixed(2),
+      ...(hasBarrier ? { barrier: params.barrier } : {}),
+      currency
     });
+
+    const isTransientGatewayStatus = (status: number) =>
+      status === 502 || status === 503 || status === 504;
+
+    const showDedupedTradeToast = (description: string) => {
+      const now = Date.now();
+      if (
+        lastTradeToastRef.current.msg === description &&
+        now - lastTradeToastRef.current.at < 3500
+      ) {
+        return;
+      }
+      lastTradeToastRef.current = { msg: description, at: now };
+      toast({ variant: "destructive", title: "Execution Fault", description });
+    };
+
+    const clearEpochLocks = () => {
+      lastDexEpochRef.current = null;
+      lastDigitMatchEpochRef.current = null;
+      lastAiTradeEpochRef.current = null;
+      lastMagicBoxEpochRef.current = null;
+    };
+
+    const sendWsBuyOnce = (symbolKey: 'symbol' | 'underlying_symbol') =>
+      new Promise<any>((resolve, reject) => {
+        const socket = ws.current;
+        if (!socket || socket.readyState !== WebSocket.OPEN) {
+          reject({ isDerivWsError: true, code: 'SocketNotOpen', message: 'WebSocket not open' });
+          return;
+        }
+        const reqId = (wsReqSeqRef.current += 1);
+        const timer = setTimeout(() => {
+          if (pendingWsBuysRef.current.has(reqId)) {
+            pendingWsBuysRef.current.delete(reqId);
+            reject({ isDerivWsError: true, code: 'BuyTimeout', message: 'Broker confirmation timed out. Retrying next tick.' });
+          }
+        }, 12000);
+        pendingWsBuysRef.current.set(reqId, { resolve, reject, timer });
+
+        try {
+          socket.send(JSON.stringify({
+            buy: 1,
+            price: roundedStake,
+            parameters: {
+              amount: roundedStake,
+              basis: 'stake',
+              contract_type: contractType,
+              currency,
+              duration: 1,
+              duration_unit: 't',
+              [symbolKey]: selectedSymbol,
+              ...(hasBarrier ? { barrier: String(params.barrier) } : {}),
+            },
+            req_id: reqId,
+          }));
+        } catch (sendErr: any) {
+          clearTimeout(timer);
+          pendingWsBuysRef.current.delete(reqId);
+          reject({ isDerivWsError: true, code: 'SocketNotOpen', message: sendErr?.message || 'WebSocket send failed' });
+        }
+      });
 
     const executeTradeFetch = async () => {
       const sessionToken = getSessionToken();
@@ -2245,74 +2370,195 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
     };
 
     try {
-      const parseTradeResponse = async (response: Response) => {
-        const rawText = await response.text();
-        if (!rawText || !rawText.trim()) {
-          return { parsed: null as any, rawText: '' };
-        }
-        try {
-          return { parsed: JSON.parse(rawText), rawText };
-        } catch {
-          return { parsed: null as any, rawText };
-        }
-      };
-
-      let res: Response;
+      let result: any = null;
+      let res: Response | null = null;
       let parsedBody: any = null;
-      let rawBodyText = '';
+      let tradeSource: 'ws_buy' | 'rest' = 'rest';
+      let shouldFallbackToRest = true;
 
-      try {
-        res = await executeTradeFetch();
-        if (res.status !== 401) {
-          const firstParse = await parseTradeResponse(res);
-          parsedBody = firstParse.parsed;
-          rawBodyText = firstParse.rawText;
-          // Retry once if server returned transient empty/non-JSON response (e.g. during reload/proxy glitch)
-          if (!parsedBody && !isUnloadingRef.current) {
-            await new Promise((resolve) => setTimeout(resolve, 350));
-            if (isUnloadingRef.current) return null;
-            res = await executeTradeFetch();
-            if (res.status !== 401) {
-              const retryParse = await parseTradeResponse(res);
-              parsedBody = retryParse.parsed;
-              rawBodyText = retryParse.rawText;
+      // Primary path: execute directly over the authenticated OTP WebSocket
+      // (avoids HTTP bulk-purchase 502 gateway errors and reduces tick latency)
+      if (ws.current && ws.current.readyState === WebSocket.OPEN) {
+        let switchedSymbolKey = false;
+        let retriedRateLimit = false;
+        for (let wsAttempt = 0; wsAttempt < 3; wsAttempt++) {
+          try {
+            const buyData = await sendWsBuyOnce(wsBuySymbolKeyRef.current);
+            if (!buyData || buyData.contract_id === undefined || buyData.contract_id === null) {
+              throw { isDerivWsError: true, code: 'MissingContractId', message: 'Broker returned no contract confirmation.' };
             }
+            const wsBuyPrice = Number(buyData.buy_price) > 0 ? Number(buyData.buy_price) : roundedStake;
+            const wsPayout = Number(buyData.payout);
+            const wsRatio =
+              Number.isFinite(wsPayout) && wsPayout > wsBuyPrice
+                ? Math.round(((wsPayout - wsBuyPrice) / wsBuyPrice) * 10000) / 10000
+                : undefined;
+
+            if (
+              buyData.balance_after !== undefined &&
+              buyData.balance_after !== null &&
+              Number.isFinite(Number(buyData.balance_after))
+            ) {
+              balanceRef.current = Number(buyData.balance_after);
+            }
+
+            result = {
+              ok: true,
+              data: {
+                contract_id: buyData.contract_id,
+                transaction_id: buyData.transaction_id,
+                buy_price: buyData.buy_price ?? wsBuyPrice,
+                ...(Number.isFinite(wsPayout) && wsPayout > 0 ? { payout: wsPayout } : {}),
+                ...(buyData.purchase_time !== undefined ? { purchase_time: buyData.purchase_time } : {}),
+                ...(buyData.start_time !== undefined ? { start_time: buyData.start_time, date_start: buyData.start_time } : {}),
+                ...(wsRatio !== undefined ? { checklist_payout_ratio: wsRatio } : {}),
+              },
+            };
+            tradeSource = 'ws_buy';
+            shouldFallbackToRest = false;
+            break;
+          } catch (wsErr: any) {
+            const wsCode = String(wsErr?.code || '');
+            const wsMsg = String(wsErr?.message || 'Trade rejected by broker');
+            const lowerMsg = wsMsg.toLowerCase();
+            const detailsText = wsErr?.details ? JSON.stringify(wsErr.details).toLowerCase() : '';
+
+            // Retry once with the alternate symbol key name if the OTP WebSocket rejects `parameters` / symbol key
+            const isValidationErr =
+              wsCode === 'InputValidationFailed' ||
+              wsCode === 'BadInputRequest' ||
+              wsCode === 'ContractBuyValidationError';
+            const mentionsSymbolOrParams =
+              isValidationErr &&
+              (lowerMsg.includes('underlying_symbol') ||
+                lowerMsg.includes('symbol') ||
+                lowerMsg.includes('parameters') ||
+                detailsText.includes('underlying_symbol') ||
+                detailsText.includes('symbol'));
+            if (!switchedSymbolKey && mentionsSymbolOrParams) {
+              switchedSymbolKey = true;
+              wsBuySymbolKeyRef.current =
+                wsBuySymbolKeyRef.current === 'underlying_symbol' ? 'symbol' : 'underlying_symbol';
+              continue;
+            }
+
+            // Brief retry on rate-limit bursts (e.g., multi-target Digit Match)
+            if (!retriedRateLimit && wsCode === 'RateLimit') {
+              retriedRateLimit = true;
+              await new Promise((resolve) => setTimeout(resolve, 350));
+              if (isUnloadingRef.current || !isConnectedRef.current) return null;
+              continue;
+            }
+
+            // Only fall back to REST if the WebSocket itself cannot handle `buy` or wasn't open before sending
+            if (wsCode === 'UnrecognisedRequest' || wsCode === 'SocketNotOpen') {
+              console.warn('Deriv WS buy unavailable, falling back to REST trade endpoint:', wsCode, wsMsg);
+              shouldFallbackToRest = true;
+              break;
+            }
+
+            // Do not double-buy via REST on mid-flight disconnect, timeout, or definite broker rejection
+            shouldFallbackToRest = false;
+            console.warn('Deriv WS buy rejected:', wsCode, wsMsg, wsErr?.details);
+            if (wsCode === 'BuyTimeout' || wsCode === 'RateLimit' || wsCode === 'SocketClosed') {
+              clearEpochLocks();
+            }
+            if (wsCode === 'SocketClosed') {
+              return null;
+            }
+            const paramDetail =
+              typeof wsErr?.details?.details?.parameters === 'string'
+                ? wsErr.details.details.parameters
+                : typeof wsErr?.details?.parameters === 'string'
+                  ? wsErr.details.parameters
+                  : '';
+            const fullMsg = paramDetail ? `${wsMsg} (${paramDetail})` : wsMsg;
+            if (wsCode === 'InvalidToken' || wsCode === 'AuthorizationRequired') {
+              showDedupedTradeToast(`${fullMsg} Please reconnect your Deriv token.`);
+            } else {
+              showDedupedTradeToast(fullMsg);
+            }
+            return null;
           }
         }
-      } catch (firstErr: any) {
-        if (isUnloadingRef.current || firstErr?.name === 'AbortError') {
+      }
+
+      if (!result && shouldFallbackToRest) {
+        const parseTradeResponse = async (response: Response) => {
+          const rawText = await response.text();
+          if (!rawText || !rawText.trim()) {
+            return { parsed: null as any, rawText: '' };
+          }
+          try {
+            return { parsed: JSON.parse(rawText), rawText };
+          } catch {
+            return { parsed: null as any, rawText };
+          }
+        };
+
+        let rawBodyText = '';
+        let lastFetchErr: any = null;
+        const retryDelaysMs = [500, 1000];
+
+        for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
+          try {
+            res = await executeTradeFetch();
+            lastFetchErr = null;
+            if (res.status === 401) break;
+
+            const parsedAttempt = await parseTradeResponse(res);
+            parsedBody = parsedAttempt.parsed;
+            rawBodyText = parsedAttempt.rawText;
+
+            const shouldRetry =
+              attempt < retryDelaysMs.length &&
+              !isUnloadingRef.current &&
+              (isTransientGatewayStatus(res.status) || !parsedBody);
+
+            if (!shouldRetry) break;
+            await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt]));
+            if (isUnloadingRef.current) return null;
+          } catch (fetchErr: any) {
+            if (isUnloadingRef.current || fetchErr?.name === 'AbortError') {
+              return null;
+            }
+            lastFetchErr = fetchErr;
+            if (attempt >= retryDelaysMs.length) {
+              throw fetchErr;
+            }
+            await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt]));
+            if (isUnloadingRef.current) return null;
+          }
+        }
+
+        if (!res) {
+          if (lastFetchErr) throw lastFetchErr;
           return null;
         }
-        // Single quick retry for transient connection/dev-server glitches
-        await new Promise((resolve) => setTimeout(resolve, 350));
-        if (isUnloadingRef.current) return null;
-        res = await executeTradeFetch();
-        if (res.status !== 401) {
-          const retryParse = await parseTradeResponse(res);
-          parsedBody = retryParse.parsed;
-          rawBodyText = retryParse.rawText;
+
+        if (res.status === 401) {
+          patRef.current = null;
+          sessionStorage.removeItem('deriv_pat_session');
+          localStorage.removeItem('deriv_auth');
+          setIsMonitoring(false);
+          setIsMonitoringDex(false);
+          setAuthState({ isLoggedIn: false, isAdmin: false, accounts: [], activeAccountIndex: 0 });
+          setIsConnected(false);
+          toast({ variant: "destructive", title: "Session Expired", description: "Please authorize your Deriv token again." });
+          return null;
         }
+
+        result = parsedBody || {
+          ok: false,
+          error: isTransientGatewayStatus(res.status)
+            ? `Broker gateway temporarily unavailable (HTTP ${res.status}). Please retry.`
+            : rawBodyText
+              ? `Unexpected broker response (HTTP ${res.status})`
+              : `Empty broker response (HTTP ${res.status}). Please retry.`,
+        };
       }
 
-      if (res.status === 401) {
-        patRef.current = null;
-        sessionStorage.removeItem('deriv_pat_session');
-        localStorage.removeItem('deriv_auth');
-        setIsMonitoring(false);
-        setIsMonitoringDex(false);
-        setAuthState({ isLoggedIn: false, isAdmin: false, accounts: [], activeAccountIndex: 0 });
-        setIsConnected(false);
-        toast({ variant: "destructive", title: "Session Expired", description: "Please authorize your Deriv token again." });
-        return null;
-      }
-
-      const result = parsedBody || {
-        ok: false,
-        error: rawBodyText
-          ? `Unexpected broker response (HTTP ${res.status})`
-          : `Empty broker response (HTTP ${res.status}). Please retry.`,
-      };
-      if (result.ok && result.data) {
+      if (result && result.ok && result.data) {
         const cid = result.data.contract_id;
         const actualBuyPrice = Number(result.data.buy_price);
         const actualStake = Number.isFinite(actualBuyPrice) && actualBuyPrice > 0
@@ -2346,7 +2592,7 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
             source: 'deriv_contract',
             lastContractId: cid,
             settlementSynced: true,
-            skipBackendSync: true,
+            skipBackendSync: tradeSource !== 'ws_buy',
           });
         }
 
@@ -2459,13 +2705,20 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
 
         return newItem;
       } else {
-        throw new Error(result.error || 'Execution Denied');
+        const description = result?.error || 'Execution Denied';
+        const statusCode = res?.status ?? 0;
+        console.warn('Deriv placeTrade rejected:', statusCode, description, result?.source || '');
+        if (isTransientGatewayStatus(statusCode) || !parsedBody) {
+          clearEpochLocks();
+        }
+        showDedupedTradeToast(description);
+        return null;
       }
     } catch (err: any) {
       if (isUnloadingRef.current || err?.name === 'AbortError') {
         return null;
       }
-      console.error('Deriv placeTrade error:', err);
+      console.warn('Deriv placeTrade error:', err?.message || err);
       const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
       const isSocketBroken = !ws.current || ws.current.readyState !== WebSocket.OPEN;
       if (isOffline || (err?.message === 'Failed to fetch' && isSocketBroken)) {
@@ -2487,7 +2740,7 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
         return null;
       }
       const description = err?.message || 'Trade execution failed';
-      toast({ variant: "destructive", title: "Execution Fault", description });
+      showDedupedTradeToast(description);
       return null;
     }
   }, [executionSettings.stake, executionSettings.martingale, executionSettings.isAutoMartingaleEnabled, currentMartingaleLevel, authState.accounts, authState.activeAccountIndex, authState.currency, selectedSymbol, currentTicks, isVirtualShifted, getSessionToken, getContractYield, isChecklistEntryFixed, upsertPayoutChecklistEntry, setNetworkGlitchState]);
@@ -2662,6 +2915,7 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
     isUnloadingRef.current = true;
     isIntentionalCloseRef.current = true;
     sessionStorage.removeItem(RECOVERY_SNAPSHOT_KEY);
+    rejectAllPendingWsBuys('Session logged out.');
     activeTradeControllersRef.current.forEach((ctrl) => ctrl.abort());
     activeTradeControllersRef.current.clear();
     patRef.current = null;
@@ -2672,7 +2926,7 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
       localStorage.clear();
       window.location.reload();
     });
-  }, []);
+  }, [rejectAllPendingWsBuys]);
 
   const magicSignal = useMemo(() => {
     const result = analyzeMagicBox({
@@ -3956,6 +4210,12 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
         dexHunterCountRef.current = 0;
         setDexHunterCount(0);
         aiSignalLatchRef.current = { over: false, under: false };
+        if (val) {
+          consecutiveRealLossesRef.current = 0;
+          setConsecutiveRealLosses(0);
+          isVirtualShiftedRef.current = false;
+          setIsVirtualShifted(false);
+        }
         setIsMonitoring(val);
       }, 
       stopBotSession: () => {
@@ -3978,12 +4238,16 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
         dexHunterCountRef.current = 0;
         setDexHunterCount(0);
         aiSignalLatchRef.current = { over: false, under: false };
+        consecutiveRealLossesRef.current = 0;
+        setConsecutiveRealLosses(0);
+        isVirtualShiftedRef.current = false;
+        setIsVirtualShifted(false);
         setActiveRobotId(id);
       }, 
       matchedDigits, protocolStatus: {
         message: (isMonitoring || isMonitoringDex) && (!isConnected || networkGlitch)
           ? 'NETWORK GLITCH · TRADING PAUSED (AUTO-RESUME)'
-          : (activeRobotId === 'calculation_dex' && executionSettings.isVirtualShiftsEnabled && isVirtualShifted)
+          : ((activeRobotId === 'calculation_dex' || activeRobotId === 'ai_trade') && executionSettings.isVirtualShiftsEnabled && isVirtualShifted)
             ? `VIRTUAL SHIFT ACTIVE (MTG LVL ${currentMartingaleLevel} PAUSED)`
             : executionSettings.isRatioRecoveryEnabled
               ? (ratioRecoveryState.mode === 0
@@ -3993,7 +4257,7 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
                   : ratioRecoveryState.awaitingBaseWin
                     ? `RATIO STEP PAUSED · BASE STAKE UNTIL WIN · POOL $${ratioRecoveryState.modePoolTarget.toFixed(2)}`
                     : `RATIO STEP RECOVERY · POOL $${ratioRecoveryState.modePoolTarget.toFixed(2)} (STEP $${ratioRecoveryState.stepTargetProfit.toFixed(2)} / ${executionSettings.ratioStepRecovery || '3'})`)
-              : (activeRobotId === 'calculation_dex' && executionSettings.isVirtualShiftsEnabled)
+              : ((activeRobotId === 'calculation_dex' || activeRobotId === 'ai_trade') && executionSettings.isVirtualShiftsEnabled)
                 ? `REAL ACCOUNT · ${consecutiveRealLosses}/${Math.max(1, parseInt(executionSettings.virtualShifts || '2', 10) || 2)} LOSSES TO SHIFT · LVL ${currentMartingaleLevel}`
                 : (isHunterEnabled && isHunterActive)
                   ? (executionSettings.isHunterCountEnabled
