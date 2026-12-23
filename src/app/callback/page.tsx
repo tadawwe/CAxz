@@ -5,6 +5,7 @@ import React, { useEffect, useRef, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
+import { APP_BASE_PATH, IS_STATIC_HOST } from '@/lib/deriv-client-api';
 
 function CallbackContent() {
   const router = useRouter();
@@ -18,6 +19,18 @@ function CallbackContent() {
     const state = searchParams.get('state');
     const storedState = sessionStorage.getItem('pkce_state');
     const storedVerifier = sessionStorage.getItem('pkce_verifier');
+
+    if (IS_STATIC_HOST) {
+      if (code) {
+        toast({
+          variant: "destructive",
+          title: "Use Token Login",
+          description: "On GitHub Pages static hosting, please sign in using your Deriv PAT or API token.",
+        });
+      }
+      window.location.replace(`${APP_BASE_PATH}/`);
+      return;
+    }
 
     if (code && state) {
       if (state !== storedState) {
@@ -37,7 +50,7 @@ function CallbackContent() {
             body: JSON.stringify({
               code,
               code_verifier: storedVerifier,
-              redirect_uri: process.env.NEXT_PUBLIC_DERIV_REDIRECT_URI || `${window.location.origin}/callback`
+              redirect_uri: process.env.NEXT_PUBLIC_DERIV_REDIRECT_URI || `${window.location.origin}${APP_BASE_PATH}/callback`
             }),
           });
           
@@ -64,7 +77,7 @@ function CallbackContent() {
             sessionStorage.removeItem('pkce_state');
             sessionStorage.removeItem('pkce_verifier');
             
-            window.location.assign('/');
+            window.location.assign(`${APP_BASE_PATH}/`);
           } else {
             console.error('Deriv OAuth token exchange failed:', data.error);
             toast({ variant: "destructive", title: "Auth Protocol Fault", description: data.error });

@@ -6,6 +6,7 @@ import type { MarketSymbol, Tick, AuthState, TradeHistoryItem, StrategyType, Str
 import { getDigit, getMarketPrecision, recordMarketPrecision, settleSimulatedTrade, calculateSimulationProfit, TARGET_NET_YIELDS, calcPayoutRatioFromSettlement, formatContractLabel } from '@/lib/simulation-engine';
 import { DEFAULT_RATIO_RECOVERY_STATE, type RatioRecoveryState, calcAutoMartingaleLoss, calcMaxConsecutiveLosses, getAutoMartingaleNextStake, getContractYieldKey, getRatioRecoveryNextStake, stepRatioRecoveryState } from '@/lib/ratio-recovery';
 import { analyzeMagicBox } from '@/lib/magic-box-engine';
+import { IS_STATIC_HOST, directDerivBulkPurchase, directDerivLogin, directDerivWsOtp } from '@/lib/deriv-client-api';
 import { toast } from "@/hooks/use-toast";
 
 const DerivContext = createContext<DerivContextType | undefined>(undefined);
@@ -539,6 +540,7 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
     source: PayoutChecklistSource;
   }) => {
     if (typeof window === 'undefined' || isUnloadingRef.current || isSessionResettingRef.current) return;
+    if (IS_STATIC_HOST) return;
     if (payload.source === 'deriv_proposal') return;
 
     const sig = `${payload.symbol}:${payload.contractType}:${payload.barrier ?? 'none'}:${payload.contractId ?? 'na'}:${payload.profit ?? 'na'}:${payload.totalPayout ?? 'na'}:${payload.appProfit ?? 'na'}:${payload.source}`;
@@ -1633,24 +1635,37 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
       const otpController = new AbortController();
       // Generous 25s timeout so even very low/slow networks can obtain a WebSocket OTP persistently
       const otpTimeout = setTimeout(() => otpController.abort(), 25000);
-      let otpRes: Response;
+      let otpStatus = 0;
+      let otpData: any;
       try {
-        otpRes = await fetch('/api/deriv/ws-otp', {
-          method: 'POST',
-          cache: 'no-store',
-          signal: otpController.signal,
-          headers: {
-            'Content-Type': 'application/json',
-            ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {})
-          },
-          body: JSON.stringify({ account_id: accountId })
-        });
+        if (IS_STATIC_HOST) {
+          if (!sessionToken) {
+            otpStatus = 401;
+            otpData = { error: 'Neural Session Expired' };
+          } else {
+            const directOtp = await directDerivWsOtp(accountId, sessionToken, otpController.signal);
+            otpStatus = directOtp.status;
+            otpData = directOtp;
+          }
+        } else {
+          const otpRes = await fetch('/api/deriv/ws-otp', {
+            method: 'POST',
+            cache: 'no-store',
+            signal: otpController.signal,
+            headers: {
+              'Content-Type': 'application/json',
+              ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {})
+            },
+            body: JSON.stringify({ account_id: accountId })
+          });
+          otpStatus = otpRes.status;
+          otpData = await otpRes.json();
+        }
       } finally {
         clearTimeout(otpTimeout);
       }
-      const otpData = await otpRes.json();
 
-      if (otpRes.status === 401) {
+      if (otpStatus === 401) {
         isConnectingWsRef.current = false;
         patRef.current = null;
         sessionStorage.removeItem('deriv_pat_session');
@@ -2353,6 +2368,31 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
       activeTradeControllersRef.current.add(controller);
 
       try {
+        if (IS_STATIC_HOST) {
+          if (!sessionToken) {
+            return new Response(JSON.stringify({ ok: false, error: 'Neural Session Expired' }), {
+              status: 401,
+              headers: { 'Content-Type': 'application/json' },
+            });
+          }
+          const directRes = await directDerivBulkPurchase(
+            {
+              account_id: account.account_id,
+              is_virtual: account.is_virtual,
+              contract_type: contractType,
+              symbol: selectedSymbol,
+              stake: roundedStake.toFixed(2),
+              ...(hasBarrier ? { barrier: params.barrier } : {}),
+              currency,
+            },
+            sessionToken,
+            controller.signal
+          );
+          return new Response(JSON.stringify(directRes.body), {
+            status: directRes.status,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
         return await fetch('/api/deriv/trade', {
           method: 'POST',
           credentials: 'same-origin',
@@ -2844,12 +2884,15 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
   const login = async (pat: string, mode: 'pat' | 'api', remember: boolean = false) => {
     setIsAuthorizing(true);
     try {
-      const res = await fetch('/api/deriv/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: pat })
-      });
-      const data = await res.json();
+      const data = IS_STATIC_HOST
+        ? await directDerivLogin(pat)
+        : await (
+            await fetch('/api/deriv/login', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ token: pat })
+            })
+          ).json();
       if (data.ok && data.accounts.length > 0) {
         patRef.current = pat;
         sessionStorage.setItem('deriv_pat_session', pat);
@@ -2920,6 +2963,11 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
     activeTradeControllersRef.current.clear();
     patRef.current = null;
     sessionStorage.removeItem('deriv_pat_session');
+    if (IS_STATIC_HOST) {
+      localStorage.clear();
+      window.location.reload();
+      return;
+    }
     fetch('/api/deriv/login', { method: 'DELETE' }).catch((err) => {
       console.error('Deriv logout request failed:', err);
     }).finally(() => {
@@ -3311,44 +3359,48 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
             }
 
             let hasToken = Boolean(getSessionToken());
-            try {
-              const sessionRes = await fetch('/api/deriv/login', { cache: 'no-store' });
-              const sessionData = await sessionRes.json();
-              if (!isMounted) return;
-              hasToken = Boolean(sessionData.authenticated) || hasToken;
-            } catch (sessionCheckErr) {
-              console.error('Session check error during init:', sessionCheckErr);
-              // Keep existing session on transient startup network errors so reconnect can resume once online
-              hasToken = Boolean(parsedAuth.isLoggedIn);
+            if (!IS_STATIC_HOST) {
+              try {
+                const sessionRes = await fetch('/api/deriv/login', { cache: 'no-store' });
+                const sessionData = await sessionRes.json();
+                if (!isMounted) return;
+                hasToken = Boolean(sessionData.authenticated) || hasToken;
+              } catch (sessionCheckErr) {
+                console.error('Session check error during init:', sessionCheckErr);
+                // Keep existing session on transient startup network errors so reconnect can resume once online
+                hasToken = Boolean(parsedAuth.isLoggedIn);
+              }
             }
 
             if (hasToken) {
-              // Silently hydrate backend payout checklist in background
-              const sessionTokenForChecklist = getSessionToken();
-              fetch('/api/deriv/payout-checklist', {
-                cache: 'no-store',
-                credentials: 'same-origin',
-                headers: sessionTokenForChecklist ? { Authorization: `Bearer ${sessionTokenForChecklist}` } : {},
-              })
-                .then((res) => (res.ok ? res.json() : null))
-                .then((data) => {
-                  if (!isMounted || !data?.ok || !data.checklist) return;
-                  const mergedChecklist = { ...payoutChecklistRef.current };
-                  const mergedYields = { ...contractYieldsRef.current };
-                  Object.entries(data.checklist as Record<string, PayoutChecklistEntry>).forEach(([k, entry]) => {
-                    if (!entry || !Number.isFinite(entry.payoutRatio) || entry.payoutRatio <= 0.01) return;
-                    const existing = mergedChecklist[k];
-                    if (!existing || entry.verified || entry.updatedAt > existing.updatedAt) {
-                      mergedChecklist[k] = entry;
-                      mergedYields[k] = entry.payoutRatio;
-                    }
-                  });
-                  payoutChecklistRef.current = mergedChecklist;
-                  setPayoutChecklist(mergedChecklist);
-                  contractYieldsRef.current = mergedYields;
-                  setContractYields(mergedYields);
+              // Silently hydrate backend payout checklist in background (when backend API exists)
+              if (!IS_STATIC_HOST) {
+                const sessionTokenForChecklist = getSessionToken();
+                fetch('/api/deriv/payout-checklist', {
+                  cache: 'no-store',
+                  credentials: 'same-origin',
+                  headers: sessionTokenForChecklist ? { Authorization: `Bearer ${sessionTokenForChecklist}` } : {},
                 })
-                .catch(() => {});
+                  .then((res) => (res.ok ? res.json() : null))
+                  .then((data) => {
+                    if (!isMounted || !data?.ok || !data.checklist) return;
+                    const mergedChecklist = { ...payoutChecklistRef.current };
+                    const mergedYields = { ...contractYieldsRef.current };
+                    Object.entries(data.checklist as Record<string, PayoutChecklistEntry>).forEach(([k, entry]) => {
+                      if (!entry || !Number.isFinite(entry.payoutRatio) || entry.payoutRatio <= 0.01) return;
+                      const existing = mergedChecklist[k];
+                      if (!existing || entry.verified || entry.updatedAt > existing.updatedAt) {
+                        mergedChecklist[k] = entry;
+                        mergedYields[k] = entry.payoutRatio;
+                      }
+                    });
+                    payoutChecklistRef.current = mergedChecklist;
+                    setPayoutChecklist(mergedChecklist);
+                    contractYieldsRef.current = mergedYields;
+                    setContractYields(mergedYields);
+                  })
+                  .catch(() => {});
+              }
 
               setAuthState(parsedAuth);
               const activeAcc = parsedAuth.accounts[parsedAuth.activeAccountIndex] || parsedAuth.accounts[0];
@@ -3504,25 +3556,43 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
         const sessionToken = getSessionToken();
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 10000);
-        let otpRes: Response;
+        let otpStatus = 0;
+        let otpOk = false;
+        let otpData: any = null;
         try {
-          otpRes = await fetch('/api/deriv/ws-otp', {
-            method: 'POST',
-            cache: 'no-store',
-            signal: controller.signal,
-            headers: {
-              'Content-Type': 'application/json',
-              ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {})
-            },
-            body: JSON.stringify({ account_id: accountId })
-          });
+          if (IS_STATIC_HOST) {
+            if (!sessionToken) {
+              otpStatus = 401;
+            } else {
+              const directOtp = await directDerivWsOtp(accountId, sessionToken, controller.signal);
+              otpStatus = directOtp.status;
+              otpOk = directOtp.ok;
+              otpData = directOtp;
+            }
+          } else {
+            const otpRes = await fetch('/api/deriv/ws-otp', {
+              method: 'POST',
+              cache: 'no-store',
+              signal: controller.signal,
+              headers: {
+                'Content-Type': 'application/json',
+                ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {})
+              },
+              body: JSON.stringify({ account_id: accountId })
+            });
+            otpStatus = otpRes.status;
+            otpOk = otpRes.ok;
+            if (otpRes.ok) {
+              otpData = await otpRes.json();
+            }
+          }
         } finally {
           clearTimeout(timeoutId);
         }
 
         if (cancelled) return;
 
-        if (otpRes.status === 401) {
+        if (otpStatus === 401) {
           patRef.current = null;
           sessionStorage.removeItem('deriv_pat_session');
           sessionStorage.removeItem(RECOVERY_SNAPSHOT_KEY);
@@ -3533,8 +3603,7 @@ export function DerivProvider({ children }: { children: React.ReactNode }) {
           return;
         }
 
-        if (!otpRes.ok) return;
-        const otpData = await otpRes.json();
+        if (!otpOk) return;
         if (!otpData?.ws_url || cancelled) return;
 
         // Confirm live Deriv WebSocket handshake succeeds before triggering backend/session refresh

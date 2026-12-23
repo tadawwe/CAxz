@@ -2,30 +2,43 @@ import type { NextConfig } from 'next';
 import { PHASE_DEVELOPMENT_SERVER } from 'next/constants';
 
 export default function createNextConfig(phase: string): NextConfig {
+  const isStaticExport = process.env.GITHUB_PAGES === 'true';
+  const rawBasePath = process.env.NEXT_PUBLIC_BASE_PATH || '';
+  const basePath =
+    isStaticExport && rawBasePath && rawBasePath !== '/'
+      ? rawBasePath.replace(/\/+$/, '')
+      : undefined;
+
   return {
-    /* config options here */
     distDir: phase === PHASE_DEVELOPMENT_SERVER ? '.next-dev' : '.next',
-    output: 'standalone',
+    output: isStaticExport ? 'export' : 'standalone',
+    ...(isStaticExport ? { trailingSlash: true } : {}),
+    ...(basePath ? { basePath, assetPrefix: basePath } : {}),
     typescript: {
       ignoreBuildErrors: true,
     },
     eslint: {
       ignoreDuringBuilds: true,
     },
-    async headers() {
-      return [
-        {
-          source: '/',
-          headers: [
-            {
-              key: 'Cache-Control',
-              value: 'no-cache, must-revalidate',
-            },
-          ],
-        },
-      ];
-    },
+    ...(!isStaticExport
+      ? {
+          async headers() {
+            return [
+              {
+                source: '/',
+                headers: [
+                  {
+                    key: 'Cache-Control',
+                    value: 'no-cache, must-revalidate',
+                  },
+                ],
+              },
+            ];
+          },
+        }
+      : {}),
     images: {
+      unoptimized: isStaticExport,
       remotePatterns: [
         {
           protocol: 'https',
